@@ -68,12 +68,12 @@ export function perUnit(value) {
   return (Number(value) / 1000).toFixed(3);
 }
 
-/** 前日比を「↑3.2%」の形にする。前日が無ければ空文字 */
+/** 前日比を「+3.2%」の形にする。前日が無ければ空文字 */
 export function formatChange(today, prev) {
   if (!prev || !Number.isFinite(prev) || prev === 0) return "";
   const diff = ((today - prev) / prev) * 100;
-  if (Math.abs(diff) < 0.05) return "→0.0%";
-  return `${diff > 0 ? "↑" : "↓"}${Math.abs(diff).toFixed(1)}%`;
+  if (Math.abs(diff) < 0.05) return "±0.0%";
+  return `${diff > 0 ? "+" : "-"}${Math.abs(diff).toFixed(1)}%`;
 }
 
 /**
@@ -116,11 +116,9 @@ export function buildRateDigest(todayRows, prevRows = []) {
     if (SECTION_HEADERS[id]) lines.push(`**${SECTION_HEADERS[id]}**`);
     const name = row.name || nameById.get(id) || `#${id}`;
     const change = formatChange(baseValue(row), baseValue(prev.get(id)));
-    const head =
-      row.market_price != null
-        ? `基準 \`${perUnit(row.market_price)}\`（売${perUnit(row.sell_rate)}／買${perUnit(row.buy_rate)}）`
-        : `売 \`${perUnit(row.sell_rate)}\`／買 \`${perUnit(row.buy_rate)}\``;
-    lines.push(`${name}　${head}${change ? `　${change}` : ""}`);
+    lines.push(
+      `${name}　\`${perUnit(baseValue(row))}\`${change ? `　${change}` : ""}`
+    );
   }
   return lines.join("\n");
 }

@@ -1,25 +1,15 @@
-// commands/slashs/arc-rate-backfill.mjs
-// 【使い捨て】A.R.C.資源レートの過去分（12/6〜12/8）を一度だけDBに入れるコマンド。
-// 使い終わったら、このファイルごと master から削除してください。
+// tasks/arc-rate-backfill-once.mjs
+// 【使い捨て】A.R.C.資源レートの過去分（12/6〜12/8）を起動時に一度だけDBへ入れる。
+// 記録済みの日はスキップするので、何度起動しても二重には入らない。
+// 投入を確認したら、このファイルと clientReady.mjs の呼び出しを master から削除すること。
 //
 // 出典: 領地まとめ（領地ボードのuserscript出力）の「相場（売/買・1000個あたり）」
 // - 12/6, 12/8 は売・買とも表示値そのまま
-// - 12/7 は売のみ記録があったため、買は 売÷0.7×1.3 で推定（公式の売買比と同じ。実測との誤差は±2程度）
+// - 12/7 は売のみ記録があったため、買は 売÷0.7×1.3 で推定（実測との誤差は±2程度）
 // - 基準（market_price）: 12/8 はAPIの実測値。12/6 は 買÷1.3、12/7 は 売÷0.7 で推定（12/8で検算して誤差±1）
-import { SlashCommandBuilder, PermissionsBitField } from "discord.js";
-import { saveArcRates } from "../../tasks/arc-rate-checker.mjs";
-import { ArcResourceRate } from "../../models/database.mjs";
-import { ARC_RESOURCES } from "../../utils/arcRates.mjs";
-
-export const scope = "guild";
-export const help = { adminOnly: true };
-
-export const data = new SlashCommandBuilder()
-  .setName("arc-rate-backfill")
-  .setDescription("【使い捨て】A.R.C.資源レートの12/6〜12/8分を投入します")
-  .setDefaultMemberPermissions(
-    PermissionsBitField.Flags.Administrator.toString()
-  );
+import { ArcResourceRate } from "../models/database.mjs";
+import { saveArcRates } from "./arc-rate-checker.mjs";
+import { ARC_RESOURCES } from "../utils/arcRates.mjs";
 
 // [resource_id, 売, 買, 基準]（1000個あたり）
 const BACKFILL = {
@@ -133,15 +123,13 @@ const BACKFILL = {
   ],
 };
 
-export async function execute(interaction) {
-  await interaction.deferReply({ ephemeral: true });
+export async function runArcRateBackfillOnce() {
   const names = new Map(ARC_RESOURCES.map((r) => [r.id, r.name]));
-  const done = [];
   try {
     for (const [date, list] of Object.entries(BACKFILL)) {
-      // 毎朝の自動記録が先に入っている日は、実測値（market_price付き）を優先して触らない
+      // 毎朝の自動記録が先に入っている日は、実測値を優先して触らない
       if ((await ArcResourceRate.count({ where: { rate_date: date } })) > 0) {
-        done.push(`${date}: 記録済みのためスキップ`);
+        console.log(`[A.R.C.レート] 過去分 ${date} は記録済みのためスキップ`);
         continue;
       }
       await saveArcRates(
@@ -154,13 +142,11 @@ export async function execute(interaction) {
           market_price: base,
         }))
       );
-      done.push(`${date}: ${list.length}件`);
+      console.log(
+        `[A.R.C.レート] 過去分 ${date} を投入しました（${list.length}件）`
+      );
     }
-    await interaction.editReply(
-      `過去分のレートを入れましたにゃ。\n${done.join("\n")}\n（このコマンドは使い捨てなので、masterから外してください）`
-    );
   } catch (error) {
     console.error("[A.R.C.レート] 過去分の投入に失敗しました:", error);
-    await interaction.editReply(`投入に失敗しましたにゃ: ${error.message}`);
   }
 }
