@@ -43,6 +43,13 @@ export const chatHelpData = [
   },
   {
     category: "chat",
+    name: "A.R.C.資源レート",
+    description:
+      "ロスアカの領地（A.R.C.）の資源レートを毎朝8:10に「LostArcadia」チャンネルでお知らせします",
+    notes: "前日比つき。推移は /領地レート でグラフにできます。",
+  },
+  {
+    category: "chat",
     name: "見せびらかし機能（仮）",
     description: "ロスアカのアトリエのURLを貼ると画像を取得し貼り付けます",
     notes: "してほしくない時は下記ilsの方をご利用ください",

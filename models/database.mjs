@@ -804,6 +804,44 @@ const CountingGame = sequelize.define(
   }
 );
 
+// ロスアカ A.R.C.（領地）の資源レート履歴（1日1回、朝8時更新後に保存）
+// 値は公式表示と同じ「1000個あたり」の整数
+const ArcResourceRate = sequelize.define(
+  "ArcResourceRate",
+  {
+    rate_date: {
+      type: DataTypes.DATEONLY, // ロスアカの日付（朝8時切り替え）
+      allowNull: false,
+      primaryKey: true,
+    },
+    resource_id: {
+      type: DataTypes.STRING,
+      allowNull: false,
+      primaryKey: true,
+    },
+    name: {
+      type: DataTypes.STRING,
+      allowNull: false,
+    },
+    sell_rate: {
+      type: DataTypes.INTEGER,
+      allowNull: false,
+    },
+    buy_rate: {
+      type: DataTypes.INTEGER,
+      allowNull: false,
+    },
+    market_price: {
+      type: DataTypes.INTEGER, // 過去分の手入力では不明なことがある
+      allowNull: true,
+    },
+  },
+  {
+    tableName: "arc_resource_rates",
+    timestamps: true,
+  }
+);
+
 // データベースの同期処理
 async function syncModels() {
   try {
@@ -822,6 +860,7 @@ async function syncModels() {
     await UserAchievement.sync({ alter: true });
     await IdleGame.sync({ alter: true });
     await CountingGame.sync({ alter: true });
+    await ArcResourceRate.sync({ alter: true });
     console.log("All models were synchronized successfully.");
   } catch (error) {
     console.error("Error synchronizing models:", error);
@@ -860,4 +899,5 @@ export {
   CasinoStats,
   IdleGame,
   CountingGame,
+  ArcResourceRate,
 };
