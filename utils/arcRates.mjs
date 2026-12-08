@@ -77,9 +77,29 @@ export function formatChange(today, prev) {
 }
 
 /**
+ * 比較に使う値。基準値（market_price）があればそれ、無ければ売却レート。
+ * 売買レートは基準値×係数（いまは0.7/1.3）なので、係数が変わっても基準値なら素直に比べられる。
+ */
+export function baseValue(row) {
+  if (!row) return null;
+  const mp = row.market_price;
+  return mp != null && Number(mp) > 0 ? Number(mp) : Number(row.sell_rate);
+}
+
+/** 売買レートが基準値の何倍か（例: 0.7 / 1.3）。基準値が無ければnull */
+export function rateRatios(row) {
+  const mp = Number(row?.market_price);
+  if (!mp) return null;
+  return {
+    sell: Math.round((row.sell_rate / mp) * 100) / 100,
+    buy: Math.round((row.buy_rate / mp) * 100) / 100,
+  };
+}
+
+/**
  * 毎朝投稿する本文を作る。
- * @param {{resource_id:string,sell_rate:number,buy_rate:number}[]} todayRows
- * @param {{resource_id:string,sell_rate:number,buy_rate:number}[]} prevRows 前日分（無ければ空配列）
+ * @param {{resource_id:string,market_price?:number,sell_rate:number,buy_rate:number}[]} todayRows
+ * @param {{resource_id:string,market_price?:number,sell_rate:number,buy_rate:number}[]} prevRows 前日分（無ければ空配列）
  * @returns {string}
  */
 export function buildRateDigest(todayRows, prevRows = []) {
@@ -95,24 +115,26 @@ export function buildRateDigest(todayRows, prevRows = []) {
     const row = byId.get(id);
     if (SECTION_HEADERS[id]) lines.push(`**${SECTION_HEADERS[id]}**`);
     const name = row.name || nameById.get(id) || `#${id}`;
-    const change = formatChange(row.sell_rate, prev.get(id)?.sell_rate);
-    lines.push(
-      `${name}　売 \`${perUnit(row.sell_rate)}\`／買 \`${perUnit(row.buy_rate)}\`${change ? `　${change}` : ""}`
-    );
+    const change = formatChange(baseValue(row), baseValue(prev.get(id)));
+    const head =
+      row.market_price != null
+        ? `基準 \`${perUnit(row.market_price)}\`（売${perUnit(row.sell_rate)}／買${perUnit(row.buy_rate)}）`
+        : `売 \`${perUnit(row.sell_rate)}\`／買 \`${perUnit(row.buy_rate)}\``;
+    lines.push(`${name}　${head}${change ? `　${change}` : ""}`);
   }
   return lines.join("\n");
 }
 
-/** 前日比の上げ下げトップを返す（見出し用） */
+/** 前日比の上げ下げトップを返す（見出し用・基準値で比較） */
 export function pickMovers(todayRows, prevRows = [], count = 3) {
   const prev = new Map(prevRows.map((r) => [String(r.resource_id), r]));
   const moves = todayRows
     .map((r) => {
-      const p = prev.get(String(r.resource_id))?.sell_rate;
+      const p = baseValue(prev.get(String(r.resource_id)));
       if (!p) return null;
       return {
         name: r.name || nameById.get(String(r.resource_id)),
-        pct: ((r.sell_rate - p) / p) * 100,
+        pct: ((baseValue(r) - p) / p) * 100,
       };
     })
     .filter(Boolean)
@@ -126,37 +148,41 @@ export function pickMovers(todayRows, prevRows = [], count = 3) {
   };
 }
 
+const LINE_STYLES = {
+  base: { label: "基準", key: "market_price", color: "#264653", width: 3 },
+  sell: { label: "売却", key: "sell_rate", color: "#2a9d8f", width: 2 },
+  buy: { label: "購入", key: "buy_rate", color: "#e76f51", width: 2 },
+};
+const MODE_LINES = {
+  all: ["base", "sell", "buy"],
+  base: ["base"],
+  sell: ["sell"],
+  buy: ["buy"],
+};
+
 /**
  * QuickChart（Chart.js v2互換）に渡す折れ線グラフ設定を作る。
  * @param {string} resourceName
- * @param {{rate_date:string,sell_rate:number,buy_rate:number}[]} rows 日付昇順
- * @param {"sell"|"buy"|"both"} mode
+ * @param {{rate_date:string,market_price?:number,sell_rate:number,buy_rate:number}[]} rows 日付昇順
+ * @param {"all"|"base"|"sell"|"buy"} mode
  */
-export function buildRateChartConfig(resourceName, rows, mode = "both") {
+export function buildRateChartConfig(resourceName, rows, mode = "all") {
   const labels = rows.map((r) => r.rate_date.slice(5).replace("-", "/"));
-  const datasets = [];
-  if (mode !== "buy") {
-    datasets.push({
-      label: "売却",
-      data: rows.map((r) => Number(perUnit(r.sell_rate))),
-      borderColor: "#2a9d8f",
-      backgroundColor: "rgba(42,157,143,0.15)",
+  const datasets = (MODE_LINES[mode] || MODE_LINES.all).map((kind) => {
+    const style = LINE_STYLES[kind];
+    return {
+      label: style.label,
+      data: rows.map((r) =>
+        r[style.key] == null ? null : Number(perUnit(r[style.key]))
+      ),
+      borderColor: style.color,
+      borderWidth: style.width,
       fill: false,
       lineTension: 0,
       pointRadius: 3,
-    });
-  }
-  if (mode !== "sell") {
-    datasets.push({
-      label: "購入",
-      data: rows.map((r) => Number(perUnit(r.buy_rate))),
-      borderColor: "#e76f51",
-      backgroundColor: "rgba(231,111,81,0.15)",
-      fill: false,
-      lineTension: 0,
-      pointRadius: 3,
-    });
-  }
+      spanGaps: true,
+    };
+  });
   return {
     type: "line",
     data: { labels, datasets },

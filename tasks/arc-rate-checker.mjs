@@ -13,6 +13,7 @@ import { getSupabaseClient } from "../utils/supabaseClient.mjs";
 import { ArcResourceRate } from "../models/database.mjs";
 import {
   arcBusinessDate,
+  rateRatios,
   buildRateDigest,
   pickMovers,
 } from "../utils/arcRates.mjs";
@@ -89,6 +90,8 @@ export function buildArcRateEmbed(rateDate, rows, prev) {
     list
       .map((m) => `${m.name} ${m.pct > 0 ? "+" : ""}${m.pct.toFixed(1)}%`)
       .join("、") || "なし";
+  const r = rateRatios(rows.find((x) => x.market_price) || {});
+  const ratioText = r ? `・売買は基準×${r.sell}／×${r.buy}` : "";
   const embed = new EmbedBuilder()
     .setColor("#c08a3e")
     .setTitle(
@@ -99,7 +102,7 @@ export function buildArcRateEmbed(rateDate, rows, prev) {
     )
     .setDescription(buildRateDigest(rows, prev.rows).slice(0, 4000))
     .setFooter({
-      text: `1個あたり・↑↓は${prev.date ? `${prev.date.slice(5).replace("-", "/")}` : "前回"}比の売却レート｜/領地レート でグラフが見られますにゃ`,
+      text: `1個あたり・↑↓は${prev.date ? `${prev.date.slice(5).replace("-", "/")}` : "前回"}比の基準値${ratioText}｜/領地レート でグラフが見られますにゃ`,
     })
     .setTimestamp();
   if (prev.rows.length > 0) {

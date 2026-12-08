@@ -15,6 +15,8 @@ import {
   buildRateChartConfig,
   formatChange,
   perUnit,
+  baseValue,
+  rateRatios,
 } from "../../utils/arcRates.mjs";
 
 export const help = {
@@ -49,10 +51,11 @@ export const data = new SlashCommandBuilder()
     option
       .setName("type")
       .setNameLocalizations({ ja: "種類" })
-      .setDescription("売却・購入どちらを表示するか（省略で両方）")
+      .setDescription("表示する線（省略で基準・売却・購入の3本）")
       .setRequired(false)
       .addChoices(
-        { name: "両方", value: "both" },
+        { name: "全部", value: "all" },
+        { name: "基準", value: "base" },
         { name: "売却", value: "sell" },
         { name: "購入", value: "buy" }
       )
@@ -80,7 +83,7 @@ export async function execute(interaction) {
     return;
   }
   const days = interaction.options.getInteger("days") || 30;
-  const mode = interaction.options.getString("type") || "both";
+  const mode = interaction.options.getString("type") || "all";
   await interaction.deferReply();
 
   try {
@@ -101,12 +104,19 @@ export async function execute(interaction) {
 
     const latest = rows.at(-1);
     const prev = rows.at(-2);
+    const ratios = rateRatios(latest);
     const embed = new EmbedBuilder()
       .setColor("#c08a3e")
       .setTitle(`🏗️ ${resource.name} のレート推移`)
       .setDescription(
-        `最新（${latest.rate_date.slice(5).replace("-", "/")}）: 売 \`${perUnit(latest.sell_rate)}\`／買 \`${perUnit(latest.buy_rate)}\`` +
-          (prev ? `　${formatChange(latest.sell_rate, prev.sell_rate)}` : "")
+        `最新（${latest.rate_date.slice(5).replace("-", "/")}）: ` +
+          (latest.market_price != null
+            ? `基準 \`${perUnit(latest.market_price)}\`（売${perUnit(latest.sell_rate)}／買${perUnit(latest.buy_rate)}）`
+            : `売 \`${perUnit(latest.sell_rate)}\`／買 \`${perUnit(latest.buy_rate)}\``) +
+          (prev
+            ? `　${formatChange(baseValue(latest), baseValue(prev))}`
+            : "") +
+          (ratios ? `\n売買は基準の ×${ratios.sell}／×${ratios.buy}` : "")
       )
       .setFooter({ text: `${rows.length}日分・1個あたり` });
 
