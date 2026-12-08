@@ -143,6 +143,10 @@ export default {
   },
   domino10000Images: ["https://i.imgur.com/Y8Vf4SW.png"],
   // ▼▼▼ シナリオチェッカー用の設定を追記 ▼▼▼
+  // ロスアカ A.R.C.（領地）資源レート。レートは全拠点共通なので、公開されている拠点を1つ読む
+  arcRate: {
+    territoryId: "67", // 礼蘭志町
+  },
   scenarioChecker: {
     defaultReserveTime: "22:15", // デフォルトの予約時間
     // シナリオチェックを実行するcronスケジュール

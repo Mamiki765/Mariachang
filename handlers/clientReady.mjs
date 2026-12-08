@@ -6,6 +6,7 @@ import config from "../config.mjs";
 // ロスアカ定期チェック関連
 import { checkNewScenarios } from "../tasks/scenario-checker.mjs"; // シナリオの定期チェック
 import { checkAtelierCards } from "../tasks/atelier-checker.mjs"; // エクストラカードのチェック
+import { checkArcRates } from "../tasks/arc-rate-checker.mjs"; // A.R.C.資源レートの記録と投稿
 // データベースの同期
 import { syncModels } from "../models/database.mjs";
 //実績
@@ -151,6 +152,8 @@ export default async (client) => {
     checkNewScenarios(client);
     // エクストラカードのチェックも即時実行
     checkAtelierCards(client);
+    // A.R.C.資源レートも（当日分が未投稿なら）即時実行
+    checkArcRates(client);
     // ついでにブースターの垢更新も即座にチェック
     console.log("[TASK] Booster Sync: Performing initial synchronization.");
     await synchronizeBoosters(client);
@@ -183,6 +186,7 @@ export default async (client) => {
         console.log("[TASK] 8:10のシナリオチェックを実行します...");
         checkNewScenarios(client);
         checkAtelierCards(client); // 8:10はエクストラカードのチェックも同時に実行
+        checkArcRates(client); // A.R.C.資源レートも8:10に記録・投稿
       },
       {
         noOverlap: true, //多重実行禁止

@@ -1,0 +1,12 @@
+query GetTerritoryDetail($id: ID!) {
+  rev2GetTerritoryDetail(id: $id) {
+    id
+    resources {
+      resource_id
+      name
+      market_price
+      sell_rate
+      buy_rate
+    }
+  }
+}
