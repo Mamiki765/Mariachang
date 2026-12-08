@@ -78,7 +78,7 @@ export async function execute(interaction) {
   if (!resource) {
     await interaction.reply({
       content: "その資源は見つかりませんでしたにゃ。候補から選んでください。",
-      ephemeral: true,
+      flags: 64,
     });
     return;
   }

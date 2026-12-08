@@ -102,7 +102,7 @@ export function buildArcRateEmbed(rateDate, rows, prev) {
     )
     .setDescription(buildRateDigest(rows, prev.rows).slice(0, 4000))
     .setFooter({
-      text: `1個あたり・↑↓は${prev.date ? `${prev.date.slice(5).replace("-", "/")}` : "前回"}比の基準値${ratioText}｜/領地レート でグラフが見られますにゃ`,
+      text: `基準値（1個あたり）・％は${prev.date ? `${prev.date.slice(5).replace("-", "/")}` : "前回"}比${ratioText}｜/領地レート でグラフが見られますにゃ`,
     })
     .setTimestamp();
   if (prev.rows.length > 0) {

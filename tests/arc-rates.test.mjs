@@ -26,9 +26,9 @@ test("名前・ID・部分一致で資源を探せる", () => {
 });
 
 test("前日比は売却レートの増減率を矢印つきで返す", () => {
-  assert.equal(formatChange(1173, 1312), "↓10.6%");
-  assert.equal(formatChange(1042, 1012), "↑3.0%");
-  assert.equal(formatChange(1000, 1000), "→0.0%");
+  assert.equal(formatChange(1173, 1312), "-10.6%");
+  assert.equal(formatChange(1042, 1012), "+3.0%");
+  assert.equal(formatChange(1000, 1000), "±0.0%");
   assert.equal(formatChange(1000, undefined), "");
 });
 
@@ -53,8 +53,8 @@ test("朝の投稿本文は公式順・基準値中心・前日比は基準値�
   ];
   const lines = buildRateDigest(today, prev).split("\n");
   assert.equal(lines[0], "**基本資源**");
-  assert.equal(lines[1], "木材　基準 `1.677`（売1.173／買2.180）　↓10.5%");
-  assert.equal(lines[2], "石材　売 `1.042`／買 `1.935`");
+  assert.equal(lines[1], "木材　`1.677`　-10.5%");
+  assert.equal(lines[2], "石材　`1.042`");
 });
 
 test("売買の係数は基準値から逆算する（係数変更に追従）", () => {

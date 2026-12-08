@@ -134,7 +134,7 @@ const BACKFILL = {
 };
 
 export async function execute(interaction) {
-  await interaction.deferReply({ ephemeral: true });
+  await interaction.deferReply({ flags: 64 });
   const names = new Map(ARC_RESOURCES.map((r) => [r.id, r.name]));
   const done = [];
   try {
