@@ -7,7 +7,6 @@ import config from "../config.mjs";
 import { checkNewScenarios } from "../tasks/scenario-checker.mjs"; // シナリオの定期チェック
 import { checkAtelierCards } from "../tasks/atelier-checker.mjs"; // エクストラカードのチェック
 import { checkArcRates } from "../tasks/arc-rate-checker.mjs"; // A.R.C.資源レートの記録と投稿
-import { runArcRateBackfillOnce } from "../tasks/arc-rate-backfill-once.mjs"; // 【使い捨て】過去分の投入。確認後に削除
 // データベースの同期
 import { syncModels } from "../models/database.mjs";
 //実績
@@ -153,8 +152,8 @@ export default async (client) => {
     checkNewScenarios(client);
     // エクストラカードのチェックも即時実行
     checkAtelierCards(client);
-    // A.R.C.資源レート: 【使い捨て】過去分を入れてから、当日分が未投稿なら即時実行
-    runArcRateBackfillOnce().then(() => checkArcRates(client));
+    // A.R.C.資源レートも（当日分が未投稿なら）即時実行
+    checkArcRates(client);
     // ついでにブースターの垢更新も即座にチェック
     console.log("[TASK] Booster Sync: Performing initial synchronization.");
     await synchronizeBoosters(client);
