@@ -55,8 +55,15 @@ async function harness(options = {}) {
   const supabase = {
     from(table) {
       return {
-        async select() { state.reads.push(table); return { data: [], error: null }; },
-        async upsert(data) { state.writes.push({ table, data: plain(data) }); return { error: null }; },
+        select() {
+          state.reads.push(table);
+          return table === "task_logs" ? {
+            eq() {
+              return { single: async () => ({ data: options.lastRun ? { last_successful_run: options.lastRun } : null, error: null }) };
+            }
+          } : Promise.resolve({ data: [], error: null });
+        },
+        async upsert(data) { state.writes.push({ table, data: plain(data) }); return { error: options.taskLogFailure }; },
       };
     },
   };
@@ -68,6 +75,9 @@ async function harness(options = {}) {
     url: { fileURLToPath },
   };
   const context = createContext({
+    Date: options.now ? class extends Date {
+      constructor(...args) { super(...(args.length ? args : [options.now])); }
+    } : Date,
     process: { env: options.forbidEnvAccess ? new Proxy({}, {
       get() { throw new Error("Environment access is forbidden in this test"); },
     }) : {} },
@@ -88,7 +98,7 @@ async function harness(options = {}) {
         for (const [key, value] of Object.entries(exports)) this.setExport(key, value);
       }, { context });
     } else {
-      assert.ok([...Object.values(paths), "utils/rev2Graphql.mjs"].includes(name), `Unexpected module: ${name}`);
+      assert.ok([...Object.values(paths), "utils/rev2Graphql.mjs", "utils/singleFlightTask.mjs", "utils/rev2BusinessDate.mjs"].includes(name), `Unexpected module: ${name}`);
       module = new SourceTextModule(await readFile(new URL(name, root), "utf8"), {
         context, identifier: name,
         initializeImportMeta: (meta) => { meta.url = new URL(name, root).href; },
@@ -100,12 +110,12 @@ async function harness(options = {}) {
     ));
     return module;
   }
-  async function invoke(kind) {
+  async function invoke(kind, force = true) {
     const module = await load(paths[kind]);
     if (module.status !== "evaluated") await module.evaluate();
     if (kind === "character") return module.namespace.getCharacterBasicInfo(characterId);
     if (kind === "scenario") return module.namespace.checkNewScenarios(client);
-    return module.namespace.checkAtelierCards(client, true);
+    return module.namespace.checkAtelierCards(client, force);
   }
   return { state, invoke, load };
 }
@@ -217,4 +227,27 @@ test("共通送信は環境変数を読まず、個別ヘッダー・HTTP判定�
   assert.equal(h.state.requests[1].config.validateStatus, undefined);
   assert.equal(Object.hasOwn(firstOptions, "timeout"), false);
   assert.equal(Object.hasOwn(secondOptions, "timeout"), false);
+});
+
+test("アトリエの1日1回判定は実行機のTZによらず日本時間8:05で切り替わる", async () => {
+  // TZ=UTCで実行しても日付の境目は日本時間。一般の既存fixtureではforceで判定を飛ばしている。
+  const lastRun = "2026-12-08T23:06:00Z"; // 12/9 08:06 JST
+  const before = await harness({ now: "2026-12-09T23:04:59Z", lastRun });
+  await before.invoke("atelier", false);
+  assert.equal(before.state.requests.length, 0);
+  assert.deepEqual(before.state.sends, []);
+
+  const after = await harness({ now: "2026-12-09T23:05:00Z", lastRun });
+  await after.invoke("atelier", false);
+  assert.equal(after.state.requests.length, 1);
+  assert.equal(after.state.sends.length, 1);
+});
+
+test("アトリエもシナリオも実行ログ保存の失敗を成功と記録しない", async () => {
+  for (const kind of ["atelier", "scenario"]) {
+    const h = await harness({ taskLogFailure: new Error("fixture task log failure") });
+    await h.invoke(kind);
+    assert.equal(h.state.errors.length, 1);
+    assert.ok(!h.state.logs.some(([line]) => /チェックを正常に完了/.test(line)));
+  }
 });

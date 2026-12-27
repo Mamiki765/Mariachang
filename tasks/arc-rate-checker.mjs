@@ -10,6 +10,7 @@ import { Op } from "sequelize";
 import config from "../config.mjs";
 import { postRev2Graphql } from "../utils/rev2Graphql.mjs";
 import { getSupabaseClient } from "../utils/supabaseClient.mjs";
+import { singleFlightTask } from "../utils/singleFlightTask.mjs";
 import { ArcResourceRate } from "../models/database.mjs";
 import {
   arcBusinessDate,
@@ -119,12 +120,13 @@ export function buildArcRateEmbed(rateDate, rows, prev) {
  * @param {import('discord.js').Client} client
  * @param {boolean} [forceCheck=false] trueなら当日の実行済みチェックを飛ばす
  */
-export async function checkArcRates(client, forceCheck = false) {
-  const supabase = getSupabaseClient();
+export const checkArcRates = singleFlightTask(runArcRateCheck);
+
+async function runArcRateCheck(client, forceCheck = false) {
   try {
+    const supabase = getSupabaseClient();
     // 公式の更新処理を待つため、8:05(JST)を日付の境目として扱う
-    const shifted = (d) => new Date(d.getTime() - 5 * 60_000);
-    const rateDate = arcBusinessDate(shifted(new Date()));
+    const rateDate = arcBusinessDate(new Date(), 5);
     if (!forceCheck) {
       const { data: taskLog, error } = await supabase
         .from("task_logs")
@@ -135,7 +137,7 @@ export async function checkArcRates(client, forceCheck = false) {
       const lastRun = taskLog
         ? new Date(taskLog.last_successful_run)
         : new Date(0);
-      if (arcBusinessDate(shifted(lastRun)) === rateDate) {
+      if (Number.isFinite(lastRun.getTime()) && arcBusinessDate(lastRun, 5) === rateDate) {
         console.log(
           `[A.R.C.レート] ${rateDate} は投稿済みのためスキップします。`
         );
@@ -156,10 +158,11 @@ export async function checkArcRates(client, forceCheck = false) {
     const channel = await client.channels.fetch(config.rev2ch);
     await channel.send({ embeds: [buildArcRateEmbed(rateDate, rows, prev)] });
 
-    await supabase.from("task_logs").upsert({
+    const { error: taskLogError } = await supabase.from("task_logs").upsert({
       task_name: TASK_NAME,
       last_successful_run: new Date().toISOString(),
     });
+    if (taskLogError) throw taskLogError;
     console.log(
       `[A.R.C.レート] ${rateDate} のレートを保存・投稿しました（${rows.length}件）。`
     );

@@ -5,6 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createContext, SourceTextModule, SyntheticModule } from "node:vm";
 import { EmbedBuilder, Colors } from "discord.js";
+import { singleFlightTask } from "../utils/singleFlightTask.mjs";
 
 const fixedNow = "2026-10-22T05:00:00.000Z";
 const separator = "\n-# \u200b\n";
@@ -25,8 +26,8 @@ function scenario(id, overrides = {}) {
   };
 }
 
-async function run(scenarios, { rows = [], sendFailure = false } = {}) {
-  const state = { events: [], writes: [], deletes: [], sends: [], errors: [] };
+async function run(scenarios, { rows = [], sendFailure = false, force = false, concurrent = 1, apiFailure = false, graphqlErrors, upsertFailure = false } = {}) {
+  const state = { events: [], writes: [], deletes: [], sends: [], errors: [], requests: 0 };
   const supabase = {
     from(table) {
       return {
@@ -34,22 +35,34 @@ async function run(scenarios, { rows = [], sendFailure = false } = {}) {
         async upsert(data) {
           state.events.push(`upsert:${table}`);
           state.writes.push({ table, data: JSON.parse(JSON.stringify(data)) });
-          return { error: null };
+          return { error: upsertFailure && table === "scenarios" ? Error("fixture DB failure") : null };
         },
         delete() {
-          return { async in(column, ids) {
-            state.events.push(`delete:${table}`);
-            state.deletes.push({ table, column, ids: [...ids] });
-            return { error: null };
-          } };
+          return {
+            async in(column, ids) {
+              state.events.push(`delete:${table}`);
+              state.deletes.push({ table, column, ids: [...ids] });
+              return { error: null };
+            },
+            async neq(column, value) {
+              state.events.push(`delete-all:${table}`);
+              state.deletes.push({ table, column, value });
+              return { error: null };
+            }
+          };
         },
       };
     },
   };
   const dependencies = {
-    "../utils/rev2Graphql.mjs": { postRev2Graphql: async () => ({ data: { data: {
-      rev2OpeningList: scenarios, rev2ScenarioResources: [], rev2ScenarioResourceMultipliers: [],
-    } } }) },
+    "../utils/singleFlightTask.mjs": { singleFlightTask },
+    "../utils/rev2Graphql.mjs": { postRev2Graphql: async () => {
+      state.requests++;
+      if (apiFailure) throw Error("fixture API failure");
+      return { data: { errors: graphqlErrors, data: {
+        rev2OpeningList: scenarios, rev2ScenarioResources: [], rev2ScenarioResourceMultipliers: [],
+      } } };
+    } },
     "discord.js": { EmbedBuilder },
     "../config.mjs": { default: {
       rev2ch: "fixture-channel",
@@ -79,7 +92,7 @@ async function run(scenarios, { rows = [], sendFailure = false } = {}) {
     }, { context });
   });
   await module.evaluate();
-  await module.namespace.checkNewScenarios({ channels: { async fetch(channelId) {
+  const client = { channels: { async fetch(channelId) {
     assert.equal(channelId, "fixture-channel");
     state.events.push("channel");
     return { async send(payload) {
@@ -94,7 +107,8 @@ async function run(scenarios, { rows = [], sendFailure = false } = {}) {
       state.sends.push(serialized);
       if (sendFailure) throw Error("fixture send failure");
     } };
-  } } });
+  } } };
+  await Promise.all(Array.from({ length: concurrent }, () => module.namespace.checkNewScenarios(client, force)));
   return state;
 }
 
@@ -217,4 +231,55 @@ test("新規通知がないときは空のEmbedを送らない", async () => {
   assert.deepEqual(state.sends, []);
   assert.deepEqual(state.errors, []);
   assert.deepEqual(state.writes.map(({ table }) => table), ["task_logs"]);
+});
+
+test("強制再同期でも外部API不通・DB保存失敗なら既存シナリオを消さない", async () => {
+  const rows = [{ id: "old" }];
+  const unavailable = await run([], { rows, force: true, apiFailure: true });
+  assert.equal(unavailable.requests, 1);
+  assert.deepEqual(unavailable.deletes, []);
+  assert.deepEqual(unavailable.writes, []);
+  assert.deepEqual(unavailable.sends, []);
+
+  const dbFailed = await run([scenario("new")], { rows, force: true, upsertFailure: true });
+  assert.deepEqual(dbFailed.deletes, []);
+  assert.deepEqual(dbFailed.sends, []);
+  assert.equal(dbFailed.errors.length, 1);
+});
+
+test("強制再同期は正常な取得後に現行シナリオをすべて保存し、消えた行だけ削除・再通知する", async () => {
+  const rows = [{ id: "current" }, { id: "gone" }];
+  const state = await run([scenario("current"), scenario("new")], { rows, force: true });
+  assert.equal(state.requests, 1);
+  assert.deepEqual(state.errors, []);
+  assert.deepEqual(state.writes[0].data.map(r => r.id), ["current", "new"]);
+  assert.deepEqual(state.deletes, [{ table: "scenarios", column: "id", ids: ["gone"] }]);
+  assert.ok(state.events.indexOf("upsert:scenarios") < state.events.indexOf("delete:scenarios"));
+  assert.equal(state.sends.length, 1);
+  assert.match(state.sends[0].embeds[0].description, /タイトルcurrent/);
+  assert.match(state.sends[0].embeds[0].description, /タイトルnew/);
+  assert.doesNotMatch(state.sends[0].embeds[0].title, /終了/);
+});
+
+test("GraphQLの部分エラーを成功扱いせず、一覧欠落による終了通知や削除をしない", async () => {
+  const state = await run([], { rows: [{ id: "kept" }], graphqlErrors: [{ message: "partial" }] });
+  assert.deepEqual(state.deletes, []);
+  assert.deepEqual(state.writes, []);
+  assert.deepEqual(state.sends, []);
+  assert.equal(state.errors.length, 1);
+});
+
+test("出典だけ変わっても最新の情報を保存する", async () => {
+  const old = await run([scenario("s")]);
+  const state = await run([scenario("s", { source_name: "新しい出典" })], { rows: old.writes[0].data });
+  assert.equal(state.writes[0].table, "scenarios");
+  assert.equal(state.writes[0].data[0].source_name, "新しい出典");
+  assert.deepEqual(state.sends, []);
+});
+
+test("同時起動した自動・手動相当のチェックは1回分の取得と通知だけ行う", async () => {
+  const state = await run([scenario("once")], { concurrent: 3 });
+  assert.equal(state.requests, 1);
+  assert.equal(state.sends.length, 1);
+  assert.equal(state.writes.filter(({ table }) => table === "scenarios").length, 1);
 });

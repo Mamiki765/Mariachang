@@ -172,7 +172,7 @@ export default async (client) => {
       config.scenarioChecker.cronSchedule, // configからスケジュールを取得
       () => {
         console.log("[TASK] スケジュールされたシナリオチェックを実行します...");
-        checkNewScenarios(client);
+        return checkNewScenarios(client);
       },
       {
         noOverlap: true, //多重実行禁止
@@ -184,9 +184,11 @@ export default async (client) => {
       config.scenarioChecker.cronSchedule2, // configからスケジュールを取得
       () => {
         console.log("[TASK] 8:10のシナリオチェックを実行します...");
-        checkNewScenarios(client);
-        checkAtelierCards(client); // 8:10はエクストラカードのチェックも同時に実行
-        checkArcRates(client); // A.R.C.資源レートも8:10に記録・投稿
+        return Promise.all([
+          checkNewScenarios(client),
+          checkAtelierCards(client),
+          checkArcRates(client),
+        ]); // 8:10は3タスクを並行実行し、全部の終了まで起動中として扱う
       },
       {
         noOverlap: true, //多重実行禁止
@@ -200,7 +202,7 @@ export default async (client) => {
         console.log(
           "[TASK] スケジュールされたシナリオチェックを実行します...（増加分）"
         );
-        checkNewScenarios(client);
+        return checkNewScenarios(client);
       },
       {
         noOverlap: true, //多重実行禁止

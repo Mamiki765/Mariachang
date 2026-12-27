@@ -5,6 +5,7 @@ import { EmbedBuilder } from "discord.js";
 import config from "../config.mjs";
 // 250809【変更点】Sequelizeの代わりに、新しいSupabaseクライアントをインポート
 import { getSupabaseClient } from "../utils/supabaseClient.mjs";
+import { singleFlightTask } from "../utils/singleFlightTask.mjs";
 
 import fs from "fs";
 import path from "path";
@@ -25,15 +26,15 @@ const ANNOUNCE_CHANNEL_ID = config.rev2ch; // ここはconfig.mjsから取得す
  * ロスアカのシナリオ更新（新規・章更新・終了）をチェックし、通知およびデータベース同期を行います。
  * 
  * 通常は差分のみを通知しますが、`forceResync` を有効にすると
- * データベース上のシナリオ情報を一度クリアし、現在公開されている全シナリオを新規として通知します。
+ * 現在公開されている全シナリオを新規として扱い、正常な取得と保存の後に終了分だけ削除します。
  *
  * @param {import('discord.js').Client} client - 通知を送信するためのDiscordクライアント
- * @param {boolean} [forceResync=false] - trueの場合、DBをクリアして全件再通知を行います（デバッグ用）
+ * @param {boolean} [forceResync=false] - trueの場合、全件再通知を行います（デバッグ用）
  * @returns {Promise<void>}
  */
-export async function checkNewScenarios(client, forceResync = false) {
-  // ★★★ 関数内で、クライアントを取得する ★★★
-  const supabase = getSupabaseClient();
+export const checkNewScenarios = singleFlightTask(runScenarioCheck);
+
+async function runScenarioCheck(client, forceResync = false) {
   // ★★★【Gemini pro2.5より未来のあなたへ：重要な補足コメント】★★★
   // この関数では、プロジェクトの他の部分で使われているSequelize（ORM）ではなく、
   // Supabaseの公式SDKを直接使用しています。
@@ -55,32 +56,13 @@ export async function checkNewScenarios(client, forceResync = false) {
     return;
   }
   if (forceResync) {
-    console.log(
-      "[FORCE RESYNC] 強制再同期が有効なため、シナリオDBをクリアします..."
-    );
-    try {
-      // .neq('id', '0') は「idが0でないもの全て」という実質的な全件削除の安全な書き方です
-      const { error: deleteError } = await supabase
-        .from("scenarios")
-        .delete()
-        .neq("id", "dummy-id-to-delete-all");
-
-      if (deleteError) throw deleteError;
-
-      console.log("[FORCE RESYNC] シナリオDBのクリアが完了しました。");
-    } catch (error) {
-      console.error(
-        "[FORCE RESYNC] シナリオDBのクリア中にエラーが発生しました:",
-        error
-      );
-      // このエラーは致命的なので、処理を中断します
-      return;
-    }
+    console.log("[FORCE RESYNC] 強制再同期：取得後に全件を再通知します。");
   }
 
   console.log("シナリオの新規・終了チェックを開始します...");
 
   try {
+    const supabase = getSupabaseClient();
     // 1. 最新のシナリオリストをAPIから取得
     // (あなたがスラッシュコマンドで完成させた、APIのURL、ペイロード、ヘッダーを含む、あのコードをここに持ってきます)
     // curlの --data-raw に相当するリクエスト本体（ペイロード）
@@ -116,6 +98,10 @@ export async function checkNewScenarios(client, forceResync = false) {
       headers,
     });
 
+    // GraphQL は HTTP 200 でも部分エラーを返す。欠落した一覧を終了判定に使わない。
+    if (response.data?.errors?.length) {
+      throw new Error("シナリオAPIがGraphQLエラーを返しました。");
+    }
     const fetchedScenarios = response.data.data.rev2OpeningList;
     //今のカンストと経験値も取得
     const scenarioResources = response.data.data.rev2ScenarioResources;
@@ -123,7 +109,7 @@ export async function checkNewScenarios(client, forceResync = false) {
     const scenarioMultipliers =
       response.data.data.rev2ScenarioResourceMultipliers;
 
-    if (!fetchedScenarios) {
+    if (!Array.isArray(fetchedScenarios)) {
       console.log("APIからシナリオデータを取得できませんでした。");
       return;
     }
@@ -135,7 +121,8 @@ export async function checkNewScenarios(client, forceResync = false) {
       .select("*");
     if (fetchError) throw fetchError;
 
-    const dbScenarioMap = new Map(dbScenarios.map((s) => [s.id, s]));
+    // 強制再同期は比較上のみ全件を新規として扱う。DBの先行削除は不要。
+    const dbScenarioMap = new Map(forceResync ? [] : dbScenarios.map((s) => [s.id, s]));
     const dbIds = new Set(dbScenarios.map((s) => s.id));
 
     // 3. 差分を比較し、「新規」「更新」「終了」を特定
@@ -234,6 +221,7 @@ export async function checkNewScenarios(client, forceResync = false) {
       if (
         // 更新の場合
         existing.title !== newData.title ||
+        (existing.source_name ?? null) !== newData.source_name ||
         existing.creator_penname !== newData.creator_penname ||
         existing.status !== newData.status ||
         existing.current_members !== newData.current_members ||
@@ -584,7 +572,7 @@ export async function checkNewScenarios(client, forceResync = false) {
     }
 
     // ② 終了シナリオの通知
-    if (closedScenarioIds.length > 0) {
+    if (!forceResync && closedScenarioIds.length > 0) {
       let descriptionText = "";
       const embedsToSend = [];
       const charLimit = 4000;
@@ -637,10 +625,11 @@ export async function checkNewScenarios(client, forceResync = false) {
       // configRecordsToUpsert のチェックも追加
       console.log("シナリオまたはリソース状況の更新はありませんでした。");
     }
-    await supabase.from("task_logs").upsert({
+    const { error: taskLogError } = await supabase.from("task_logs").upsert({
       task_name: "scenario-checker",
       last_successful_run: new Date().toISOString(),
     });
+    if (taskLogError) throw taskLogError;
 
     console.log("シナリオチェックを正常に完了しました。");
   } catch (error) {
