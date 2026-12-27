@@ -1,11 +1,33 @@
 import { simpleGit } from "simple-git";
 import fs from "fs/promises";
 import path from "path";
+import os from "node:os";
 import { Sticker } from "../models/database.mjs";
 import { renderStickerCard } from "./stickerHtml.mjs";
 
-// この関数が、HTML生成からデプロイまでの全てを行います
-export async function deployStickerListPage() {
+// 登録・削除が続いたとき、古いDBスナップショットで最後の更新を
+// 上書きしないよう1回ずつ実行する。実行中の変更は完了後にまとめて反映。
+let refreshRequested = false;
+let deploymentPromise;
+
+export function deployStickerListPage() {
+  refreshRequested = true;
+  if (!deploymentPromise) {
+    deploymentPromise = Promise.resolve().then(async () => {
+      try {
+        do {
+          refreshRequested = false;
+          await deployStickerListPageOnce();
+        } while (refreshRequested);
+      } finally {
+        deploymentPromise = undefined;
+      }
+    });
+  }
+  return deploymentPromise;
+}
+
+async function deployStickerListPageOnce() {
   // 認証トークンを環境変数から読み込みます
   const token = process.env.GH_PAGES_TOKEN;
   if (!token) {
@@ -17,7 +39,7 @@ export async function deployStickerListPage() {
 
   // リポジトリの情報
   const repoUrl = `https://x-access-token:${token}@github.com/Mamiki765/Mariachang-pages.git`;
-  const localPath = path.join(process.cwd(), "temp-pages-repo");
+  let localPath;
 
   try {
     console.log(
@@ -167,7 +189,7 @@ export async function deployStickerListPage() {
     // 3. Gitを使って、生成したHTMLをGitHub Pagesリポジトリにデプロイします
     const git = simpleGit();
 
-    await fs.rm(localPath, { recursive: true, force: true });
+    localPath = await fs.mkdtemp(path.join(os.tmpdir(), "maria-pages-"));
     await git.clone(repoUrl, localPath);
 
     const filePath = path.join(localPath, "index.html");
@@ -202,6 +224,10 @@ export async function deployStickerListPage() {
     );
   } finally {
     // 4. 後片付けとして、一時的に作成したフォルダを必ず削除します
-    await fs.rm(localPath, { recursive: true, force: true });
+    if (localPath) {
+      await fs.rm(localPath, { recursive: true, force: true }).catch(() => {
+        console.error("[Deploy Service] 一時フォルダの後片付けに失敗しました。");
+      });
+    }
   }
 }
