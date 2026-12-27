@@ -1,7 +1,7 @@
 // handlers/guildMemberUpdate.mjs
 
 import { Events } from "discord.js";
-import { getSupabaseClient } from "../utils/supabaseClient.mjs";
+import { recordBoosterRoleChange } from "../tasks/booster-sync.mjs";
 import config from "../config.mjs";
 
 export default {
@@ -12,7 +12,6 @@ export default {
       config.chatBonus.booster_coin.roles[newMember.guild.id];
     if (!boosterRoleId) return;
 
-    const supabase = getSupabaseClient();
     const oldHasRole = oldMember.roles.cache.has(boosterRoleId);
     const newHasRole = newMember.roles.cache.has(boosterRoleId);
 
@@ -21,21 +20,22 @@ export default {
       console.log(
         `[BOOSTER] ${newMember.user.tag} started boosting in ${newMember.guild.name}.`
       );
-      const { error } = await supabase
-        .from("booster_status")
-        .insert({ user_id: newMember.id, guild_id: newMember.guild.id });
-      if (error) console.error("[BOOSTER] Error adding booster:", error);
+      try {
+        await recordBoosterRoleChange(newMember.id, newMember.guild.id, true);
+      } catch (error) {
+        console.error("[BOOSTER] Error adding booster:", error);
+      }
     }
     // ブースト終了
     else if (oldHasRole && !newHasRole) {
       console.log(
         `[BOOSTER] ${newMember.user.tag} stopped boosting in ${newMember.guild.name}.`
       );
-      const { error } = await supabase
-        .from("booster_status")
-        .delete()
-        .match({ user_id: newMember.id, guild_id: newMember.guild.id });
-      if (error) console.error("[BOOSTER] Error removing booster:", error);
+      try {
+        await recordBoosterRoleChange(newMember.id, newMember.guild.id, false);
+      } catch (error) {
+        console.error("[BOOSTER] Error removing booster:", error);
+      }
     }
   },
 };
