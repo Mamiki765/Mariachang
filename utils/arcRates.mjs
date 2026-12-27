@@ -193,8 +193,4 @@ export function buildRateChartConfig(resourceName, rows, mode = "all") {
 }
 
 /** 「今日のロスアカ日付」（朝8時切り替え、JST）を YYYY-MM-DD で返す */
-export function arcBusinessDate(now = new Date()) {
-  // JSTに寄せてから8時間引くと、8:00を日付の境目にできる
-  const jst = new Date(now.getTime() + 9 * 3600_000 - 8 * 3600_000);
-  return jst.toISOString().slice(0, 10);
-}
+export { rev2BusinessDate as arcBusinessDate } from "./rev2BusinessDate.mjs";
