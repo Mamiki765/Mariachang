@@ -1,4 +1,6 @@
-### 神谷マリア・放置ゲーム仕様書 (最新版)
+# 神谷マリア・放置ゲームの旧仕様書（2026年1月）
+
+> 当時の数値、計算例、検討メモを残しています。現行の処理は[開発ガイド](../docs/idle-game.md)、施設やスキルの設定は [game-settings.mjs](game-settings.mjs)、ログインボーナスは [config.mjs](../config.mjs) の `loginBonus` を参照してください。
 
 #### 0. チップについて
 
@@ -551,7 +553,7 @@ Discordサーバーでの発言量に応じたレベルを管理します。1日
 | `userId`       | STRING | DiscordのユーザーID (主キー)                                                                                 |
 | `achievements` | JSONB  | 実績の解除状況を保存するJSON。`unlocked` (通常), `hidden_unlocked` (隠し) 配列に解除済み実績IDが格納される。 |
 
-### 14.TODO
+### 14. 当時のバランス調整メモ（検討案）
 
 eternity時のステータスと、Σ5効果で無料化した後約1兆チップを用いた時のステータス
 🍕 ピザ窯

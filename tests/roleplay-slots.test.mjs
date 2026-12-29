@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createContext, SourceTextModule, SyntheticModule } from "node:vm";
+import { loadWithMocks } from "./helpers/load-with-mocks.mjs";
 
 const source = await readFile(
   new URL("../commands/slashs/roleplay.mjs", import.meta.url), "utf8"
@@ -71,16 +71,9 @@ async function harness(subcommand, options = {}) {
   Object.assign(dependencies["discord.js"], {
     ButtonStyle: {}, TextInputStyle: { Short: 1, Paragraph: 2 },
   });
-  const context = createContext({ console: { error: (...args) => state.errors.push(args) } });
-  const command = new SourceTextModule(source, { context });
-  await command.link((specifier) => {
-    const exports = dependencies[specifier];
-    assert.ok(exports, `Unexpected dependency: ${specifier}`);
-    return new SyntheticModule(Object.keys(exports), function () {
-      for (const [key, value] of Object.entries(exports)) this.setExport(key, value);
-    }, { context });
+  const command = await loadWithMocks(source, dependencies, {
+    console: { error: (...args) => state.errors.push(args) },
   });
-  await command.evaluate();
   const interaction = {
     user: { id: userId }, replied: false, deferred: false,
     options: {
@@ -91,7 +84,7 @@ async function harness(subcommand, options = {}) {
     showModal: async (modal) => state.modals.push(plain(modal.data)),
     reply: async (reply) => state.replies.push(plain(reply)),
   };
-  return { state, interaction, command: command.namespace };
+  return { state, interaction, command };
 }
 
 function modalOptions(state, customId) {

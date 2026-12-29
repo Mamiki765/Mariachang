@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createContext, SourceTextModule, SyntheticModule } from "node:vm";
+import { loadWithMocks } from "./helpers/load-with-mocks.mjs";
 import * as discord from "discord.js";
 import { Op } from "sequelize";
 import { readImageAttachment } from "../utils/imageAttachment.mjs";
@@ -10,17 +10,10 @@ const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR
 const image = { name: "test.png", size: 1, url: "https://cdn.discordapp.com/attachments/1/2/test.png" };
 
 async function moduleAt(path, dependencies) {
-  const context = createContext({ console: { error() {}, log() {} } });
-  const module = new SourceTextModule(await readFile(new URL(path, import.meta.url), "utf8"), { context });
-  await module.link((specifier) => {
-    const values = dependencies[specifier];
-    assert.ok(values, `Unexpected dependency: ${specifier}`);
-    return new SyntheticModule(Object.keys(values), function () {
-      for (const [key, value] of Object.entries(values)) this.setExport(key, value);
-    }, { context });
+  const source = await readFile(new URL(path, import.meta.url), "utf8");
+  return loadWithMocks(source, dependencies, {
+    console: { error() {}, log() {} },
   });
-  await module.evaluate();
-  return module.namespace;
 }
 
 function fixture() {

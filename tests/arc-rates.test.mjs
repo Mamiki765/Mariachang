@@ -15,7 +15,10 @@ import {
 
 test("資源マスタは34種類でIDが重複しない", () => {
   assert.equal(ARC_RESOURCES.length, 34);
-  assert.equal(new Set(ARC_RESOURCES.map((r) => r.id)).size, 34);
+  assert.equal(
+    new Set(ARC_RESOURCES.map((r) => r.id)).size,
+    ARC_RESOURCES.length
+  );
 });
 
 test("名前・ID・部分一致で資源を探せる", () => {
@@ -25,11 +28,12 @@ test("名前・ID・部分一致で資源を探せる", () => {
   assert.equal(findArcResource("存在しない"), null);
 });
 
-test("前日比は売却レートの増減率を矢印つきで返す", () => {
+test("前日比は符号付きの百分率で、比較できない場合は空文字で返す", () => {
   assert.equal(formatChange(1173, 1312), "-10.6%");
   assert.equal(formatChange(1042, 1012), "+3.0%");
   assert.equal(formatChange(1000, 1000), "±0.0%");
   assert.equal(formatChange(1000, undefined), "");
+  assert.equal(formatChange(1000, 0), "");
 });
 
 test("ロスアカの日付は朝8時(JST)で切り替わる", () => {
@@ -70,24 +74,33 @@ test("売買の係数は基準値から逆算する（係数変更に追従）",
   assert.equal(baseValue({ market_price: null, sell_rate: 700 }), 700);
 });
 
-test("値上がり・値下がりの上位を拾う", () => {
+test("値上がり・値下がりは基準値の変化率順で、それぞれ指定件数まで返す", () => {
+  // 売却レートだけなら建材と食料の上下が逆になり、差額なら木材と石材が上位になる。
   const today = [
-    { resource_id: "1", name: "木材", sell_rate: 900 },
-    { resource_id: "2", name: "石材", sell_rate: 1100 },
+    { resource_id: "1", name: "木材", sell_rate: 49500 },
+    { resource_id: "2", name: "石材", sell_rate: 50500 },
+    { resource_id: "3", name: "木造建材", market_price: 800, sell_rate: 1150 },
+    { resource_id: "4", name: "天然食料", market_price: 1200, sell_rate: 850 },
+    { resource_id: "5", name: "金属", sell_rate: 1080 },
+    { resource_id: "6", name: "情報", sell_rate: 920 },
   ];
   const prev = [
-    { resource_id: "1", sell_rate: 1000 },
-    { resource_id: "2", sell_rate: 1000 },
+    { resource_id: "1", sell_rate: 50000 },
+    { resource_id: "2", sell_rate: 50000 },
+    { resource_id: "3", market_price: 1000, sell_rate: 900 },
+    { resource_id: "4", market_price: 1000, sell_rate: 1100 },
+    { resource_id: "5", sell_rate: 1000 },
+    { resource_id: "6", sell_rate: 1000 },
   ];
-  const { up, down } = pickMovers(today, prev);
-  assert.deepEqual(
-    up.map((m) => m.name),
-    ["石材"]
-  );
-  assert.deepEqual(
-    down.map((m) => m.name),
-    ["木材"]
-  );
+  const { up, down } = pickMovers(today, prev, 2);
+  assert.deepEqual(up, [
+    { name: "天然食料", pct: 20 },
+    { name: "金属", pct: 8 },
+  ]);
+  assert.deepEqual(down, [
+    { name: "木造建材", pct: -20 },
+    { name: "情報", pct: -8 },
+  ]);
 });
 
 test("グラフ設定は日付ラベルと基準・売買の線を持つ", () => {
