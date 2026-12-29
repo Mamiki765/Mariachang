@@ -1,4 +1,6 @@
-# Mariachang 放置ゲーム：リファクタリング案と第1段階の実装
+# 放置ゲームのリファクタリング記録（2026年9月）
+
+> 以降は調査時点の記録です。その後、生産計算の共通化と表示用の `calculateDisplayData` の分離が進みました。[現行の開発ガイド](idle-game.md) で実装状況や残る注意点を確認できます。
 
 調査日：2026-09-30。対象：`Mamiki765/Mariachang` PR #21、`feat/hakoniwa-link-achievement`。
 調査元HEAD：`65cd3c4b166205b6c4c3a1f675d351e97ae392d8`。
@@ -12,20 +14,9 @@ TypeScript化、新しいフレームワーク、汎用Service/Repository階層�
 **このコミットで実装したのは第1段階の画面制御整理。数式の一本化や保存競合対策はまだ実装していない。**
 箱庭リンクコマンド、実績150「島主」、既存の4.33.1へのバージョン変更は維持する。マージ・デプロイ・DB変更は行わない。
 
-## 久しぶりに触るための案内図
+巨大数のDecimal、残高等のBigInt、設定・レベル等のNumberを安易に相互変換しない。
 
-| ファイル | 現在担当しているもの | 読む入口 |
-| --- | --- | --- |
-| `commands/slashs/idle.mjs` | `/idle`、初回実績判定、覗きバフ、ボタン振分け、再描画 | `execute` と `collector.on("collect")` |
-| `idle-game/idle-game-calculator.mjs` | 進行計算、倍率・コスト計算、表示整形、DB取得・保存まで混在 | `calculateOfflineProgress` / `getSingleUserUIData` |
-| `idle-game/ui-builder.mjs` | Embedとボタン。ただし表示用の数式も持つ | `buildFactoryView` / `generateFactoryEmbed` |
-| `idle-game/handlers.mjs` | 購入、リセット、チャレンジ、設定などの個別操作 | 各 `handle...` |
-| `idle-game/game-settings.mjs` | ゲーム設定 | 変更対象の設定と利用箇所を対で確認 |
-| `tasks/pizza-distributor.mjs` | 定期更新・報酬配布 | `updateAllUsersIdleGame` |
-
-`.mjs` と既存の `import` / `export` を継続する。巨大数のDecimal、残高等のBigInt、設定・レベル等のNumberを安易に相互変換しない。
-
-## 実際に確認した重複と危険箇所
+## 調査時点の重複と注意点
 
 ### 1. 同じ表示状態に対する倍率の再計算
 
@@ -87,7 +78,7 @@ UI側はrawデータ取得後に更新する。定期更新はrawデータのチ
 変更していないもの：生産式、丸め、コスト、報酬、実績条件、設定値、DBスキーマ、人口更新頻度、購入・リセットの処理順、モーダル処理、ランキング更新条件。
 複数コレクターの並行操作や、終了と処理中の再表示が重なる問題を全面的に解決したという主張ではない。
 
-### 次の実装順
+### 当時の実装順の提案
 
 | 段階 | 変更 | 完了の判断 |
 | --- | --- | --- |
@@ -129,8 +120,4 @@ IDLE_COMMAND_SOURCE=/tmp/idle-before.mjs node --experimental-vm-modules --test t
 次段階の数式テストは、通常・TP・Infinity・Eternity・IC9等の代表状態、softcap境界、数値の保存往復、入力不変性を少数のテーブル駆動テストで確認する。
 旧コードと一致させる比較と、仕様上の性質を確認するテストを区別し、式のコピーだけを正解にしない。
 
-## 元からある箱庭リンク追加の注意
-
-`main.mjs` は `NODE_ENV !== "production"` の場合だけコマンドを登録する、という元PRの運用メモを維持する。
-本番再起動だけでは `/hakoniwa` が登録されないため、マージ後には従来の開発・ローカル登録経路または `npm run register:commands` が必要。
-この作業では登録・マージ・本番反映を行っていない。
+現行のスラッシュコマンド登録手順は [README](../README.md#スラッシュコマンドの登録) を参照してください。

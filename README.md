@@ -4,37 +4,53 @@
 このBotは、[EOi(@exteoi)様](https://note.com/exteoi/n/n0ea64e258797)が作成された `minipotato-bot` の雛形を元に、Rika Amamiya(@tw_e35140)が大幅な改修を加えて開発したものです。
 素晴らしい雛形を公開してくださったEOi様に、心から感謝いたします。
 
-### スラッシュコマンドの登録
+## 開発を始めるとき
 
-本番環境では bot 起動時に自動でスラッシュコマンド登録を行いません。
-必要な場合は手動で以下を実行してください。
+- [テストの実行と選び方](docs/testing.md) に、Node.js 24.x での準備、PR の検証手順、変更箇所ごとのテストをまとめています。Bot を起動せずに確認できます。
+- [放置ゲームの開発ガイド](docs/idle-game.md) から、`/idle` の画面、進行計算、購入処理、定期更新をたどれます。
 
-```bash
-docker exec -it mariachang npm run register:commands
+## スラッシュコマンドの登録
+
+[環境変数の例](.env.example) を参照してください。`npm start` はプロセスの環境変数を使います。`npm run startenv`（[Docker の既定起動](Dockerfile)）では、作業ディレクトリに `.env` ファイルも必要です。
+
+[起動処理](main.mjs) と [設定](config.mjs) では `NODE_ENV` の判定が異なります。未設定でも起動時にコマンド登録が走るため、起動前に接続先を確認してください。
+
+| `NODE_ENV` | 起動時の自動登録 | 登録時にデバッグコマンドを含める |
+| --- | --- | --- |
+| `production` | なし | いいえ |
+| `development` | あり | はい |
+| 未設定・その他 | あり | いいえ |
+
+手動登録は Discord 上のコマンド一覧を一括で置き換えます。`TOKEN` と `APPLICATION_ID` の対象、ギルド限定コマンドの登録先 `GUILD_IDS`（カンマ区切り）を確認してください。
+
+現行の `npm run register:commands` は [regist-commands.mjs](regist-commands.mjs) を読み込むだけで、登録関数を呼び出しません。稼働中の `mariachang` コンテナで `.env` を使って手動登録する場合は、次のように関数を明示的に呼び出します。
+
+```sh
+docker exec mariachang node --env-file=.env --input-type=module -e 'import register from "./regist-commands.mjs"; await register()'
 ```
 
-## 箱庭実績の取得連携（Draft）
+読み込みに失敗したコマンドはスキップされ、登録中の例外もログに記録されます。終了コードだけで成功を判断せず、読み込んだ件数とエラーログを確認してください。
 
-箱庭から `POST /internal/hakoniwa/achievement` で受信し、既存の実績付与・cache・毎分DB保存を使います。「島の秘書」は151、既存の `/hakoniwa` の「島主」は150です。Mariaに肩書きは追加しません。
+## 箱庭の実績連携（Draft）
 
-導入時はOwnerが専用の共有secretを用意し、Mariaの実行envに `HAKONIWA_LINK_SECRET`、箱庭のroot `.env` に同じ値を `MARIA_ACHIEVEMENTS_TOKEN` として設定します。箱庭の `MARIA_ACHIEVEMENTS_URL` は同じDocker network内の `http://mariachang:3000/internal/hakoniwa/achievement` が候補です。箱庭ComposeのWeb serviceへ設定を渡してcontainerを再作成し、既存のhost cron方式で送信jobを登録する手順は[Worldの運用文書](https://github.com/Mamiki765/hakoniwa-world/blob/feat/island-secretary-achievement/docs/operations/turn-cron.md)にあります。既存Bot TOKEN・DB資格情報は使い回しません。今回、設定・cron登録・deploy・実付与・実通知はしていません。
+箱庭側で条件を判定し、Maria の [実績受信処理](utils/hakoniwaAchievements.mjs) に `POST /internal/hakoniwa/achievement` を送ります。対象は実績151「島の秘書」です。`/hakoniwa` で解除する実績150「島主」とは別です。
 
-実績は雨宿りの非所属者・退会者にも保存し、通知だけを抑止します。起動時に雨宿りのメンバーを一回取得し、以降はDiscord.jsがjoin/removeで更新するcacheを使います。初期取得未完了・失敗でも付与は続き、通知を抑止します。この判定は雨宿り向けの通常・隠し実績にも適用します。実績ごとのmember fetchやpollingはありません。
+- Maria の `HAKONIWA_LINK_SECRET` と箱庭の `MARIA_ACHIEVEMENTS_TOKEN` に同じ専用の秘密値を設定します。Bot のトークンや DB の認証情報は流用しません。
+- 同じ Docker ネットワーク内でサービス名が `mariachang` なら、箱庭の `MARIA_ACHIEVEMENTS_URL` は `http://mariachang:3000/internal/hakoniwa/achievement` です。送信側の環境変数や cron の設定は[箱庭の運用文書](https://github.com/Mamiki765/hakoniwa-world/blob/main/docs/operations/turn-cron.md)の「Maria achievement sync」を参照してください。
+- Bearer 認証を使い、JSON の `discord_user_id` に17〜20桁の数字の文字列、`achievement_key` に `island_secretary` を指定します。
 
-`accepted:true` は既存のcache/dirty保存経路での受付完了です。毎分DB保存前の強制終了で未保存分を失う既存の窓は変えていません。同じ実績の再送では、取得済み判定で通知を繰り返しません。
+`accepted: true` は受付完了を表します。通常の実績と同じ[実績キャッシュ](utils/achievements.mjs)を使い、初回の同時読み込みを共有します。変更分を毎分まとめて DB に保存するため、保存前の強制終了で未保存分を失う可能性があります。取得済みの実績を再送しても通知は繰り返しません。
 
-HTTPと通常コマンドが同時に初回読込する場合も、共通の読込Promiseで同じ実績JSONを使います。HTTPだけのqueueは置かず、片方の取得でcacheを上書きしません。毎分保存の処理は従来どおりです。
-
-模擬検証: `node --experimental-vm-modules --test tests/idle-command.test.mjs tests/hakoniwa-achievement.test.mjs`。DB・Discordはstubで、実付与・送信しません。
+本番設定では、雨宿りのメンバー一覧を起動時に取得し、以後は Discord.js が加入・退出に応じて更新するキャッシュで通知先を判定します。非所属者や退会者、一覧の取得前・取得失敗時も実績は保存し、通知を抑止します。この判定は通常・隠し実績にも適用されます。
 
 ## アセット保存について
 
-画像アセット（ロールプレイ用アイコン、スタンプ）は Supabase Storage ではなく、OCI サーバー上のローカルディレクトリに保存されます。
+画像アセット（ロールプレイ用アイコン、スタンプ）は [localStorage.mjs](utils/localStorage.mjs) を通じて OCI サーバー上のローカルディレクトリに保存されます。
 
 - 保存先: `/srv/bot-assets`
 - 公開URL: `https://assets.pbwlove.com`
 
-主な内訳:
+主な保存先は次のとおりです。
 
 - ロールプレイ用アイコン: `/srv/bot-assets/icons`
 - スタンプ: `/srv/bot-assets/stickers`
@@ -47,11 +63,11 @@ HTTPと通常コマンドが同時に初回読込する場合も、共通の読�
 ASSETS_ROOT=/srv/bot-assets
 ASSETS_BASE_URL=https://assets.pbwlove.com
 ```
+
 ### 注意事項
 
 * ローカル開発環境でアイコンやスタンプのアップロードを試す場合、`ASSETS_ROOT` の保存先と配信環境が一致していないと、アップロード後のURLが正しく見えないことがあります。
 * 本番環境では `assets.pbwlove.com` が Nginx Proxy Manager 経由で `assets` コンテナに接続されています。
-* 旧 Supabase Storage 用の `supabaseStorage.mjs` は廃止済みです。
 
 ## Supabase-js (RPC/API) 管理下のテーブル
 
@@ -111,4 +127,3 @@ RSS監視タスク(`rss-watcher.mjs`)が通知した投稿のURLを記録する�
 ## 開発者
 
 あまみやりか(@tw_e35140)
-```
