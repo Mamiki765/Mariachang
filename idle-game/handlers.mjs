@@ -10,6 +10,7 @@ import {
   unlockHiddenAchievements,
 } from "../utils/achievements.mjs";
 import config from "../config.mjs";
+import { sendConfirmation } from "./confirmation.mjs";
 
 import {
   calculateGainedIP,
@@ -38,8 +39,6 @@ import {
 
 import Decimal from "break_infinity.js";
 import {
-  ActionRowBuilder,
-  ButtonBuilder,
   ButtonStyle,
   ModalBuilder,
   LabelBuilder,
@@ -866,115 +865,85 @@ export async function handlePrestige(interaction, collector) {
     settings.skipConfirmations?.includes("prestige") || // 新しい形式
     settings.skipPrestigeConfirmation === true; // 古い形式
 
-  // 2. 設定値に応じて処理を分岐
   if (skipConfirmation) {
-    // --- 【A】確認をスキップするルート ---
     try {
-      // プレステージの本体処理を呼び出す
-      const result = await executePrestigeTransaction(userId, client);
+      await executePrestigeTransaction(userId, client);
 
-      // 短い成功通知をユーザーに送信
       await interaction.followUp({
         content: `✅ プレステージを即時実行しました！`,
         ephemeral: true,
       });
 
-      // UI更新が必要なことを呼び出し元に伝える
       return true;
     } catch (error) {
-      //console.error("Prestige (skip confirmation) Error:", error);
       await interaction.followUp({
         content: `❌ プレステージの実行中にエラーが発生しました: ${error.message}`,
         ephemeral: true,
       });
       return false; // 失敗したのでUI更新は不要
     }
-  } else {
-    // --- 【B】従来通りの確認ルート ---
-    collector.stop(); // 親コレクターを停止
-
-    // 確認用のメッセージとボタンを作成
-    const confirmationRow = new ActionRowBuilder().addComponents(
-      new ButtonBuilder()
-        .setCustomId("prestige_confirm_yes")
-        .setLabel("はい、リセットします")
-        .setStyle(ButtonStyle.Success)
-        .setEmoji("🍍"),
-      new ButtonBuilder()
-        .setCustomId("prestige_confirm_no")
-        .setLabel("いいえ、やめておきます")
-        .setStyle(ButtonStyle.Danger)
-    );
-
-    let confirmationInteraction = null;
-    const confirmationMessage = await interaction.followUp({
-      content:
-        "# ⚠️パイナップル警報！ \n### **本当にプレステージを実行しますか？**\n精肉工場以外の工場レベルと人口がリセットされます。この操作は取り消せません！",
-      components: [confirmationRow],
-      flags: 64, // 本人にだけ見える確認
-      fetchReply: true,
-    });
-
-    try {
-      // ユーザーの応答を待つ
-      confirmationInteraction = await confirmationMessage.awaitMessageComponent(
-        {
-          filter: (i) => i.user.id === userId,
-          time: 60_000,
-        }
-      );
-
-      if (confirmationInteraction.customId === "prestige_confirm_no") {
-        await confirmationInteraction.update({
-          content: "プレステージをキャンセルしました。工場は無事です！",
-          components: [],
-        });
-        return false; // UI更新は不要
-      }
-
-      // 「はい」が押されたら、プレステージの本体処理を呼び出す
-      await confirmationInteraction.deferUpdate();
-      const result = await executePrestigeTransaction(userId, client);
-
-      // 表示用にデータを整形
-      const messageData = {
-        population: formatNumberJapanese_Decimal(result.population_d),
-        tp: result.gainedTP.toFixed(2),
-      };
-
-      // 結果に応じたストーリー付きの成功メッセージを送信
-      if (result.type === "PP_SP") {
-        await confirmationInteraction.editReply({
-          content: config.idle.prestige.messages.normal(messageData), // ★呼び出し
-          components: [],
-        });
-      } else if (result.type === "TP_ONLY") {
-        await confirmationInteraction.editReply({
-          content: config.idle.prestige.messages.tpOnly(messageData), // ★呼び出し
-          components: [],
-        });
-      }
-    } catch (error) {
-      console.error("Prestige (with confirmation) Error:", error);
-      if (confirmationInteraction) {
-        // DBエラーなど、ボタン操作後のエラー
-        await confirmationInteraction.editReply({
-          content: `❌ データベースエラーにより、プレステージに失敗しました: ${error.message}`,
-          components: [],
-        });
-      } else {
-        // タイムアウトエラー
-        await confirmationMessage.edit({
-          content:
-            "タイムアウトまたは内部エラーにより、プレステージはキャンセルされました。",
-          components: [],
-        });
-      }
-    }
-
-    // このルートは親コレクターが停止しており、UI更新は不要
-    return false;
   }
+
+  collector.stop();
+  const prompt = await sendConfirmation(interaction, {
+    content:
+      "# ⚠️パイナップル警報！ \n### **本当にプレステージを実行しますか？**\n精肉工場以外の工場レベルと人口がリセットされます。この操作は取り消せません！",
+    confirm: {
+      id: "prestige_confirm_yes",
+      label: "はい、リセットします",
+      style: ButtonStyle.Success,
+      emoji: "🍍",
+    },
+    cancel: {
+      id: "prestige_confirm_no",
+      label: "いいえ、やめておきます",
+      style: ButtonStyle.Danger,
+    },
+    cancelMessage: "プレステージをキャンセルしました。工場は無事です！",
+  });
+
+  try {
+    if (!(await prompt.wait())) return false;
+    const result = await executePrestigeTransaction(userId, client);
+
+    // 表示用にデータを整形
+    const messageData = {
+      population: formatNumberJapanese_Decimal(result.population_d),
+      tp: result.gainedTP.toFixed(2),
+    };
+
+    // 結果に応じたストーリー付きの成功メッセージを送信
+    if (result.type === "PP_SP") {
+      await prompt.response.editReply({
+        content: config.idle.prestige.messages.normal(messageData), // ★呼び出し
+        components: [],
+      });
+    } else if (result.type === "TP_ONLY") {
+      await prompt.response.editReply({
+        content: config.idle.prestige.messages.tpOnly(messageData), // ★呼び出し
+        components: [],
+      });
+    }
+  } catch (error) {
+    console.error("Prestige (with confirmation) Error:", error);
+    if (prompt.response) {
+      // DBエラーなど、ボタン操作後のエラー
+      await prompt.response.editReply({
+        content: `❌ データベースエラーにより、プレステージに失敗しました: ${error.message}`,
+        components: [],
+      });
+    } else {
+      // タイムアウトエラー
+      await prompt.message.edit({
+        content:
+          "タイムアウトまたは内部エラーにより、プレステージはキャンセルされました。",
+        components: [],
+      });
+    }
+  }
+
+  // このルートは親コレクターが停止しており、UI更新は不要
+  return false;
 }
 
 /**
@@ -1045,7 +1014,7 @@ async function executeSkillResetTransaction(userId, client) {
  * スキルと工場のリセットを担当する司令塔関数
  * @param {import("discord.js").ButtonInteraction} interaction - リセットボタンのインタラクション
  * @param {import("discord.js").InteractionCollector} collector - 親のコレクター
- * @returns {Promise<{success: boolean}>} UI更新の要否を返すオブジェクト
+ * @returns {Promise<boolean>} UI更新が必要な場合はtrue
  */
 export async function handleSkillReset(interaction, collector) {
   const userId = interaction.user.id;
@@ -1066,7 +1035,6 @@ export async function handleSkillReset(interaction, collector) {
     settings.skipSkillResetConfirmation === true; // 古い形式
 
   if (skipConfirmation) {
-    // --- 【A】確認をスキップするルート ---
     try {
       const refundedSP = await executeSkillResetTransaction(userId, client);
       await interaction.followUp({
@@ -1082,60 +1050,34 @@ export async function handleSkillReset(interaction, collector) {
       });
       return false;
     }
-  } else {
-    // --- 【B】従来通りの確認ルート ---
-    collector.stop();
-
-    const confirmationRow = new ActionRowBuilder().addComponents(
-      new ButtonBuilder()
-        .setCustomId("skill_reset_confirm_yes")
-        .setLabel("はい、リセットします")
-        .setStyle(ButtonStyle.Danger),
-      new ButtonBuilder()
-        .setCustomId("skill_reset_confirm_no")
-        .setLabel("いいえ、やめておきます")
-        .setStyle(ButtonStyle.Secondary)
-    );
-
-    const confirmationMessage = await interaction.followUp({
-      content:
-        "### ⚠️ **本当にスキルをリセットしますか？**\n消費したSPは全て返還されますが、精肉工場以外の工場レベルと人口も含めて**全てリセット**されます。この操作は取り消せません！",
-      components: [confirmationRow],
-      flags: 64,
-      fetchReply: true,
-    });
-    try {
-      const confirmationInteraction =
-        await confirmationMessage.awaitMessageComponent({
-          filter: (i) => i.user.id === userId,
-          time: 60_000,
-        });
-
-      if (confirmationInteraction.customId === "skill_reset_confirm_no") {
-        await confirmationInteraction.update({
-          content: "スキルリセットをキャンセルしました。",
-          components: [],
-        });
-        return false;
-      }
-
-      await confirmationInteraction.deferUpdate();
-      const refundedSP = await executeSkillResetTransaction(userId, client);
-
-      await confirmationInteraction.editReply({
-        content: `🔄 **スキルと工場をリセットしました！**\n**${refundedSP.toFixed(2)} SP** が返還されました。`,
-        components: [],
-      });
-    } catch (error) {
-      // タイムアウトなどのエラー処理
-      await interaction.editReply({
-        content: "タイムアウトしました。リセットはキャンセルされました。",
-        components: [],
-      });
-    }
-
-    return false;
   }
+
+  collector.stop();
+  const prompt = await sendConfirmation(interaction, {
+    content:
+      "### ⚠️ **本当にスキルをリセットしますか？**\n消費したSPは全て返還されますが、精肉工場以外の工場レベルと人口も含めて**全てリセット**されます。この操作は取り消せません！",
+    confirm: { id: "skill_reset_confirm_yes", label: "はい、リセットします" },
+    cancel: { id: "skill_reset_confirm_no", label: "いいえ、やめておきます" },
+    cancelMessage: "スキルリセットをキャンセルしました。",
+  });
+
+  try {
+    if (!(await prompt.wait())) return false;
+    const refundedSP = await executeSkillResetTransaction(userId, client);
+
+    await prompt.response.editReply({
+      content: `🔄 **スキルと工場をリセットしました！**\n**${refundedSP.toFixed(2)} SP** が返還されました。`,
+      components: [],
+    });
+  } catch (error) {
+    // タイムアウトなどのエラー処理
+    await interaction.editReply({
+      content: "タイムアウトしました。リセットはキャンセルされました。",
+      components: [],
+    });
+  }
+
+  return false;
 }
 
 /**
@@ -1700,7 +1642,6 @@ export async function handleInfinity(interaction, collector) {
   const client = interaction.client;
 
   try {
-    // --- 1. 事前チェック ---
     const latestIdleGame = await IdleGame.findOne({ where: { userId } });
     if (!latestIdleGame) throw new Error("ユーザーデータが見つかりません。");
 
@@ -1713,74 +1654,32 @@ export async function handleInfinity(interaction, collector) {
     const skipConfirmation =
       settings.skipConfirmations?.includes("infinity") || false;
 
-    // --- 2. 条件に応じて処理を分岐 ---
-    if (!skipConfirmation) {
-      collector.stop();
-      // --- 【A】確認を表示するルート ---
-      const confirmationRow = new ActionRowBuilder().addComponents(
-        new ButtonBuilder()
-          .setCustomId("infinity_confirm_yes")
-          .setLabel("はい、実行します")
-          .setStyle(ButtonStyle.Danger),
-        new ButtonBuilder()
-          .setCustomId("infinity_confirm_no")
-          .setLabel("いいえ、まだ続けます")
-          .setStyle(ButtonStyle.Secondary)
-      );
-
-      // 確認メッセージを人口に応じて動的に変更
-      let confirmationText =
-        "## ⚠️ **インフィニットを実行しますか？**\nあなたは世界の果てに到達しました。全てがリセットされますが、新たな力を得ることができます。";
-      if (currentPopulation_d.gt(new Decimal("1.8e308"))) {
-        confirmationText =
-          "## ⚠️ **インフィニットを実行しますか？**\nあなたは既にブレイクインフィニティをしています。より多くのニョワミヤを集めればIPが増える可能性があります、それでも行いますか？";
-      }
-
-      const confirmationMessage = await interaction.followUp({
-        content: confirmationText,
-        components: [confirmationRow],
-        ephemeral: true,
-        fetchReply: true,
-      });
-
-      const confirmationInteraction =
-        await confirmationMessage.awaitMessageComponent({
-          filter: (i) => i.user.id === userId,
-          time: 60_000,
-        });
-
-      if (confirmationInteraction.customId === "infinity_confirm_no") {
-        await confirmationInteraction.update({
-          content: "インフィニットをキャンセルしました。",
-          components: [],
-        });
-        return false; // 処理を中断
-      }
-
-      // 「はい」が押されたら、処理を続行
-      await confirmationInteraction.deferUpdate();
-      // ★リセット本体を呼び出し
+    if (skipConfirmation) {
       const result = await executeInfinityTransaction(userId, client);
-      // ★結果に応じてメッセージを編集
-      await postInfinityTasks(
-        confirmationInteraction,
-        result,
-        client,
-        userId,
-        true
-      );
-      return false;
-    } else {
-      // --- 【B】通常のインフィニティフロー ---
-      // ★リセット本体を呼び出し
-      const result = await executeInfinityTransaction(userId, client);
-      // メッセージを送信
       await postInfinityTasks(interaction, result, client, userId, false);
       return true;
     }
+
+    collector.stop();
+    // 確認メッセージを人口に応じて動的に変更
+    let confirmationText =
+      "## ⚠️ **インフィニットを実行しますか？**\nあなたは世界の果てに到達しました。全てがリセットされますが、新たな力を得ることができます。";
+    if (currentPopulation_d.gt(new Decimal("1.8e308"))) {
+      confirmationText =
+        "## ⚠️ **インフィニットを実行しますか？**\nあなたは既にブレイクインフィニティをしています。より多くのニョワミヤを集めればIPが増える可能性があります、それでも行いますか？";
+    }
+    const prompt = await sendConfirmation(interaction, {
+      content: confirmationText,
+      confirm: { id: "infinity_confirm_yes", label: "はい、実行します" },
+      cancel: { id: "infinity_confirm_no", label: "いいえ、まだ続けます" },
+      cancelMessage: "インフィニットをキャンセルしました。",
+    });
+
+    if (!(await prompt.wait())) return false;
+    const result = await executeInfinityTransaction(userId, client);
+    await postInfinityTasks(prompt.response, result, client, userId, true);
+    return false;
   } catch (error) {
-    //console.error("Infinity Error:", error);
-    // エラーがタイムアウト（.awaitMessageComponent起因）か、それ以外かを判定
     if (error.code === "InteractionCollectorError") {
       await interaction.editReply({
         content: "タイムアウトしました。インフィニティはキャンセルされました。",
@@ -2501,7 +2400,6 @@ export async function handleStartChallenge(
     latestIdleGame.settings?.skipConfirmations?.includes("challenge") || false;
 
   if (skipConfirmation) {
-    // --- 【A】確認をスキップするルート ---
     try {
       const challengeConfig = await executeStartChallengeTransaction(
         userId,
@@ -2512,7 +2410,6 @@ export async function handleStartChallenge(
         content: `✅ **${challengeConfig.name}** を即時開始しました。`,
         ephemeral: true,
       });
-      // ★UIの再描画が必要なことを呼び出し元に伝える
       return true;
     } catch (error) {
       console.error("Challenge Start (skip confirmation) Error:", error);
@@ -2522,121 +2419,69 @@ export async function handleStartChallenge(
       });
       return false;
     }
-  } else {
-    // --- 【B】従来通りの確認ルート ---
-    collector.stop();
+  }
 
-    const challengeConfig = config.idle.infinityChallenges.find(
-      (c) => c.id === challengeId
-    );
-    if (!challengeConfig) {
-      // 念のため
-      await interaction.followUp({
-        content: "存在しないチャレンジです。",
-        ephemeral: true,
-      });
-      return false;
-    }
+  collector.stop();
 
-    const confirmationRow = new ActionRowBuilder().addComponents(
-      new ButtonBuilder()
-        .setCustomId(`confirm_start_${challengeId}`)
-        .setLabel("はい、開始します")
-        .setStyle(ButtonStyle.Danger),
-      new ButtonBuilder()
-        .setCustomId("cancel_challenge")
-        .setLabel("いいえ")
-        .setStyle(ButtonStyle.Secondary)
-    );
-
-    const confirmationMessage = await interaction.followUp({
-      content: `### ⚔️ **${challengeConfig.name}** を開始しますか？\n**縛り:** ${challengeConfig.description}\n\n⚠️ **警告:** 現在の進行は全て失われ、強制的にインフィニティリセットが実行されます。この操作は取り消せません！`,
-      components: [confirmationRow],
+  const challengeConfig = config.idle.infinityChallenges.find(
+    (c) => c.id === challengeId
+  );
+  if (!challengeConfig) {
+    // 念のため
+    await interaction.followUp({
+      content: "存在しないチャレンジです。",
       ephemeral: true,
-      fetchReply: true,
     });
-
-    try {
-      const confirmationInteraction =
-        await confirmationMessage.awaitMessageComponent({
-          filter: (i) => i.user.id === userId,
-          time: 60_000,
-        });
-
-      if (confirmationInteraction.customId === "cancel_challenge") {
-        await confirmationInteraction.update({
-          content: "チャレンジ開始をキャンセルしました。",
-          components: [],
-        });
-        return false;
-      }
-
-      await confirmationInteraction.deferUpdate();
-      // ★分離した実行処理を呼び出す
-      await executeStartChallengeTransaction(userId, challengeId, client);
-
-      await confirmationInteraction.editReply({
-        content: `**${challengeConfig.name}** を開始しました。健闘を祈ります！`,
-        components: [],
-      });
-    } catch (error) {
-      console.error("Challenge Start Error:", error);
-      await interaction.editReply({
-        content:
-          "タイムアウトまたは内部エラーにより、チャレンジ開始はキャンセルされました。",
-        components: [],
-      });
-    }
-    // このルートはUI更新が不要なためfalseを返す
     return false;
   }
+
+  const prompt = await sendConfirmation(interaction, {
+    content: `### ⚔️ **${challengeConfig.name}** を開始しますか？\n**縛り:** ${challengeConfig.description}\n\n⚠️ **警告:** 現在の進行は全て失われ、強制的にインフィニティリセットが実行されます。この操作は取り消せません！`,
+    confirm: { id: `confirm_start_${challengeId}`, label: "はい、開始します" },
+    cancel: { id: "cancel_challenge", label: "いいえ" },
+    cancelMessage: "チャレンジ開始をキャンセルしました。",
+  });
+
+  try {
+    if (!(await prompt.wait())) return false;
+    await executeStartChallengeTransaction(userId, challengeId, client);
+
+    await prompt.response.editReply({
+      content: `**${challengeConfig.name}** を開始しました。健闘を祈ります！`,
+      components: [],
+    });
+  } catch (error) {
+    console.error("Challenge Start Error:", error);
+    await interaction.editReply({
+      content:
+        "タイムアウトまたは内部エラーにより、チャレンジ開始はキャンセルされました。",
+      components: [],
+    });
+  }
+  // このルートはUI更新が不要なためfalseを返す
+  return false;
 }
 
 /**
  * 【改訂】挑戦中のインフィニティチャレンジを中止する
  * @param {import("discord.js").ButtonInteraction} interaction
- * @param {import("discord.js").InteractionCollector} collector // 親コレクターはもう不要ですが、呼び出し元の互換性のために残します
  * @returns {Promise<boolean>} UI更新が必要な場合はtrue
  */
 export async function handleAbortChallenge(interaction) {
-  // ★コレクターは停止しない！★
-
-  // --- 確認メッセージ ---
-  const confirmationRow = new ActionRowBuilder().addComponents(
-    new ButtonBuilder()
-      .setCustomId(`confirm_abort_challenge`)
-      .setLabel("はい、縛りを解きます")
-      .setStyle(ButtonStyle.Success),
-    new ButtonBuilder()
-      .setCustomId("cancel_abort")
-      .setLabel("いいえ")
-      .setStyle(ButtonStyle.Secondary)
-  );
-
-  const confirmationMessage = await interaction.followUp({
+  // 中止後も同じ画面を使うので、親コレクターを停止しない。
+  const prompt = await sendConfirmation(interaction, {
     content: `### ⚔️ **本当にチャレンジを中止しますか？**\n\n現在の進行状況は **リセットされません** が、この周回ではチャレンジを再開できなくなります。`,
-    components: [confirmationRow],
-    ephemeral: true,
-    fetchReply: true,
+    confirm: {
+      id: "confirm_abort_challenge",
+      label: "はい、縛りを解きます",
+      style: ButtonStyle.Success,
+    },
+    cancel: { id: "cancel_abort", label: "いいえ" },
+    cancelMessage: "チャレンジ中止をキャンセルしました。",
   });
 
   try {
-    const confirmationInteraction =
-      await confirmationMessage.awaitMessageComponent({
-        filter: (i) => i.user.id === interaction.user.id,
-        time: 60_000,
-      });
-
-    if (confirmationInteraction.customId === "cancel_abort") {
-      await confirmationInteraction.update({
-        content: "チャレンジ中止をキャンセルしました。",
-        components: [],
-      });
-      return false; // UI更新不要
-    }
-
-    // --- 「はい」が押されたらDB更新 ---
-    await confirmationInteraction.deferUpdate();
+    if (!(await prompt.wait())) return false;
 
     // ▼▼▼ チャレンジ中止トランザクション ▼▼▼
     await sequelize.transaction(async (t) => {
@@ -2661,7 +2506,7 @@ export async function handleAbortChallenge(interaction) {
       );
     });
 
-    await confirmationInteraction.editReply({
+    await prompt.response.editReply({
       content: `チャレンジを中止しました。縛りが解除されます。`,
       components: [],
     });
@@ -2976,7 +2821,8 @@ export async function handleEternity(interaction, collector) {
 
   // 設定確認
   const settings = idleGame.settings || {};
-  const skipConfirmation = settings.skipConfirmations?.includes("eternity") || false;
+  const skipConfirmation =
+    settings.skipConfirmations?.includes("eternity") || false;
 
   // --- メッセージ生成ヘルパー ---
   const sendSuccessMessage = async (result, targetInteraction, isEditing) => {
@@ -2996,7 +2842,6 @@ export async function handleEternity(interaction, collector) {
   };
 
   if (skipConfirmation) {
-    // --- 【A】 即時実行ルート ---
     try {
       const result = await executeEternityTransaction(userId, client);
       await sendSuccessMessage(result, interaction, false);
@@ -3009,61 +2854,39 @@ export async function handleEternity(interaction, collector) {
       });
       return false;
     }
-  } else {
-    // --- 【B】 確認ルート ---
-    collector.stop();
+  }
 
-    const confirmationRow = new ActionRowBuilder().addComponents(
-      new ButtonBuilder()
-        .setCustomId("eternity_confirm_yes")
-        .setLabel("はい、世界をリセットします")
-        .setStyle(ButtonStyle.Danger),
-      new ButtonBuilder()
-        .setCustomId("eternity_confirm_no")
-        .setLabel("いいえ、まだここにいます")
-        .setStyle(ButtonStyle.Secondary)
-    );
+  collector.stop();
+  const prompt = await sendConfirmation(interaction, {
+    content:
+      "### ⚠️ **エターネートを実行しますか？**\n所持している全てのニョボチップ、工場、アップグレード、IP、∞などを失い、**EP** と **1 Σ** を獲得します。",
+    confirm: {
+      id: "eternity_confirm_yes",
+      label: "はい、世界をリセットします",
+    },
+    cancel: { id: "eternity_confirm_no", label: "いいえ、まだここにいます" },
+    cancelMessage: "エタニティをキャンセルしました。",
+  });
 
-    const confirmationMessage = await interaction.followUp({
-      content:
-        "### ⚠️ **エターネートを実行しますか？**\n所持している全てのニョボチップ、工場、アップグレード、IP、∞などを失い、**EP** と **1 Σ** を獲得します。",
-      components: [confirmationRow],
-      flags: 64,
-      fetchReply: true,
-    });
-
-    try {
-      const confirmationInteraction =
-        await confirmationMessage.awaitMessageComponent({
-          filter: (i) => i.user.id === userId,
-          time: 60_000,
-        });
-
-      if (confirmationInteraction.customId === "eternity_confirm_no") {
-        await confirmationInteraction.update({
-          content: "エタニティをキャンセルしました。",
-          components: [],
-        });
-        return false;
-      }
-
-      await confirmationInteraction.deferUpdate();
-      const result = await executeEternityTransaction(userId, client);
-      
-      // 結果表示
-      await sendSuccessMessage(result, confirmationInteraction, true);
-      return false; // コレクター停止済みなのでfalse
-
-    } catch (error) {
-      if (error.code === 'InteractionCollectorError') {
-         await interaction.editReply({content: "タイムアウトしました。", components: []});
-      } else {
-         console.error("Eternity Error:", error);
-         await interaction.followUp({content: "❌ エラーが発生しました。", ephemeral: true});
-      }
-      return false;
+  try {
+    if (!(await prompt.wait())) return false;
+    const result = await executeEternityTransaction(userId, client);
+    await sendSuccessMessage(result, prompt.response, true);
+  } catch (error) {
+    if (error.code === "InteractionCollectorError") {
+      await interaction.editReply({
+        content: "タイムアウトしました。",
+        components: [],
+      });
+    } else {
+      console.error("Eternity Error:", error);
+      await interaction.followUp({
+        content: "❌ エラーが発生しました。",
+        ephemeral: true,
+      });
     }
   }
+  return false;
 }
 
 /**
@@ -3136,7 +2959,6 @@ export async function handleChronoUpgradeReset(interaction, collector) {
   if (!idleGame) return false;
 
   const settings = idleGame.settings || {};
-  // ★設定キーを chronoreset に変更
   const skipConfirmation =
     settings.skipConfirmations?.includes("chronoreset") || false;
 
@@ -3156,62 +2978,35 @@ export async function handleChronoUpgradeReset(interaction, collector) {
       });
       return false;
     }
-  } else {
-    collector.stop();
-
-    const confirmationRow = new ActionRowBuilder().addComponents(
-      new ButtonBuilder()
-        .setCustomId("cp_reset_confirm_yes")
-        .setLabel("はい、リセットします")
-        .setStyle(ButtonStyle.Danger),
-      new ButtonBuilder()
-        .setCustomId("cp_reset_confirm_no")
-        .setLabel("いいえ")
-        .setStyle(ButtonStyle.Secondary)
-    );
-
-    const confirmationMessage = await interaction.followUp({
-      content:
-        "### ⚠️ **クロノアップグレードをリセットしますか？**\n" +
-        "1. 全てのCPアップグレードが初期化され、消費したCPが返還されます。\n" +
-        "2. **【重要】エタニティ実行時と同様の「強制リセット」が行われます。**\n" +
-        "   (EPやΣは増えず、工場・人口・IP・チップ等は全て失われます)",
-      components: [confirmationRow],
-      ephemeral: true,
-      fetchReply: true,
-    });
-
-    try {
-      const confirmationInteraction =
-        await confirmationMessage.awaitMessageComponent({
-          filter: (i) => i.user.id === userId,
-          time: 60_000,
-        });
-
-      if (confirmationInteraction.customId === "cp_reset_confirm_no") {
-        await confirmationInteraction.update({
-          content: "リセットをキャンセルしました。",
-          components: [],
-        });
-        return false;
-      }
-
-      await confirmationInteraction.deferUpdate();
-      const refundedCP = await executeChronoResetTransaction(userId);
-
-      await confirmationInteraction.editReply({
-        content: `🔄 **クロノアップグレードをリセットしました！**\n現在 **${refundedCP} CP** を所持しています。\n世界は再構築されました。`,
-        components: [],
-      });
-      return false;
-    } catch (error) {
-      await interaction.editReply({
-        content: "タイムアウトしました。",
-        components: [],
-      });
-      return false;
-    }
   }
+
+  collector.stop();
+  const prompt = await sendConfirmation(interaction, {
+    content:
+      "### ⚠️ **クロノアップグレードをリセットしますか？**\n" +
+      "1. 全てのCPアップグレードが初期化され、消費したCPが返還されます。\n" +
+      "2. **【重要】エタニティ実行時と同様の「強制リセット」が行われます。**\n" +
+      "   (EPやΣは増えず、工場・人口・IP・チップ等は全て失われます)",
+    confirm: { id: "cp_reset_confirm_yes", label: "はい、リセットします" },
+    cancel: { id: "cp_reset_confirm_no", label: "いいえ" },
+    cancelMessage: "リセットをキャンセルしました。",
+  });
+
+  try {
+    if (!(await prompt.wait())) return false;
+    const refundedCP = await executeChronoResetTransaction(userId);
+
+    await prompt.response.editReply({
+      content: `🔄 **クロノアップグレードをリセットしました！**\n現在 **${refundedCP} CP** を所持しています。\n世界は再構築されました。`,
+      components: [],
+    });
+  } catch (error) {
+    await interaction.editReply({
+      content: "タイムアウトしました。",
+      components: [],
+    });
+  }
+  return false;
 }
 
 /**

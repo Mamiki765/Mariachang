@@ -126,6 +126,7 @@ async function harness(input = fixture(), unlocked = [], models = {}) {
     ui: ui.namespace,
     state,
     loadHandlers: async () => {
+      deps["./confirmation.mjs"] = await load("../idle-game/confirmation.mjs");
       deps["../utils/achievements.mjs"] = synthetic({
         unlockAchievements: async () => {},
         unlockHiddenAchievements: async () => {},
@@ -927,11 +928,22 @@ async function confirmationHarness(customId, overrides = {}) {
     events.push("write");
     return update(...args);
   };
+  const button = {
+    customId,
+    user: h.interaction.user,
+    update: (reply) => {
+      events.push("cancel");
+      h.state.cancel = plain(reply);
+    },
+    deferUpdate: () => events.push("defer"),
+    editReply: () => events.push("edit confirmation"),
+  };
   h.interaction.editReply = () => events.push("edit original");
   h.interaction.followUp = async (prompt) => {
     events.push("prompt");
     h.state.prompt = plain(prompt);
     return {
+      edit: () => events.push("edit prompt"),
       awaitMessageComponent: async (options) => {
         h.state.wait = options;
         if (!customId) {
@@ -939,20 +951,11 @@ async function confirmationHarness(customId, overrides = {}) {
             code: "InteractionCollectorError",
           });
         }
-        return {
-          customId,
-          user: h.interaction.user,
-          update: (reply) => {
-            events.push("cancel");
-            h.state.cancel = plain(reply);
-          },
-          deferUpdate: () => events.push("defer"),
-          editReply: () => events.push("edit confirmation"),
-        };
+        return button;
       },
     };
   };
-  return { ...h, events, collector };
+  return { ...h, events, collector, button };
 }
 
 test("idle confirmations accept only the owner and cancel without saving", async () => {
@@ -966,7 +969,11 @@ test("idle confirmations accept only the owner and cancel without saving", async
     ["handleChronoUpgradeReset", "cp_reset_confirm_yes", "cp_reset_confirm_no"],
   ]) {
     const h = await confirmationHarness(no);
-    const refresh = await h.handlers[handler](h.interaction, h.collector, "IC1");
+    const refresh = await h.handlers[handler](
+      h.interaction,
+      h.collector,
+      "IC1"
+    );
     assert.equal(refresh, false, handler);
     assert.deepEqual(
       h.events,
@@ -976,7 +983,9 @@ test("idle confirmations accept only the owner and cancel without saving", async
       handler
     );
     const { prompt, wait, cancel } = h.state;
-    assert.ok(prompt.ephemeral || prompt.flags === discord.MessageFlags.Ephemeral);
+    assert.ok(
+      prompt.ephemeral || prompt.flags === discord.MessageFlags.Ephemeral
+    );
     assert.deepEqual(
       prompt.components[0].components.map((button) => button.custom_id),
       [yes, no]
@@ -1031,6 +1040,24 @@ test("a timed-out skill reset leaves the game untouched", async () => {
   );
   assert.deepEqual(h.events, ["stop", "prompt", "edit original"]);
   assert.equal(h.model.skillLevel1, 1);
+});
+
+test("prestige reports errors on the prompt before a click and the button reply afterwards", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const timeout = await confirmationHarness(null);
+  const failed = await confirmationHarness("prestige_confirm_yes");
+  failed.button.deferUpdate = async () => {
+    throw new Error("defer failed");
+  };
+
+  for (const h of [timeout, failed]) {
+    assert.equal(
+      await h.handlers.handlePrestige(h.interaction, h.collector),
+      false
+    );
+  }
+  assert.deepEqual(timeout.events, ["stop", "prompt", "edit prompt"]);
+  assert.deepEqual(failed.events, ["stop", "prompt", "edit confirmation"]);
 });
 
 test("both skill reset skip settings bypass confirmation and keep the UI active", async () => {
