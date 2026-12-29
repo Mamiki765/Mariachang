@@ -117,7 +117,7 @@ async function harness(failMemberFetch = false, pauseLoads = false) {
   await route.evaluate();
   const achievements = modules.get("achievements.mjs").namespace;
   const handle = route.namespace.hakoniwaAchievementHandler(client);
-  async function request(token = "test-only-secret") {
+  async function request({ token = "test-only-secret", ...fields } = {}) {
     const res = {
       status: null,
       sendStatus(code) {
@@ -134,6 +134,7 @@ async function harness(failMemberFetch = false, pauseLoads = false) {
         body: {
           discord_user_id: "111111111111111111",
           achievement_key: "island_secretary",
+          ...fields,
         },
       },
       res
@@ -157,7 +158,9 @@ test("HTTP and ordinary grants share the initial read and retain both achievemen
   await new Promise(setImmediate); // 両経路が初回DB読込へ到達してから応答させる。
   h.releaseLoads();
   await ordinary;
-  assert.equal((await reception).status, 200);
+  const response = await reception;
+  assert.equal(response.status, 200);
+  assert.equal(response.body.accepted, true);
   await h.achievements.shutdownAchievementSystem();
   assert.deepEqual(
     h.rows.get("111111111111111111").unlocked.sort(),
@@ -166,10 +169,19 @@ test("HTTP and ordinary grants share the initial read and retain both achievemen
   assert.equal(h.state.reads, 1);
 });
 
+test("rejected requests never load achievements or send notifications", async () => {
+  const h = await harness();
+  for (const token of ["wrong", "test-only-secreX"]) {
+    assert.equal((await h.request({ token })).status, 401);
+  }
+  assert.equal((await h.request({ discord_user_id: "123" })).status, 422);
+  assert.equal((await h.request({ achievement_key: "unknown" })).status, 422);
+  assert.equal(h.state.reads, 0);
+  assert.equal(h.state.sends, 0);
+});
+
 test("authenticated concurrent triggers use the existing grant once; departure suppresses later notices", async () => {
   const h = await harness();
-  assert.equal((await h.request("wrong")).status, 401);
-  assert.equal(h.state.reads, 0);
   await h.achievements.initializeAchievementMemberCache(h.client);
   const responses = await Promise.all([h.request(), h.request()]);
   assert.ok(responses.every((res) => res.status === 200));
