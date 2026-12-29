@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createContext, SourceTextModule, SyntheticModule } from "node:vm";
+import { loadWithMocks } from "./helpers/load-with-mocks.mjs";
 
 const handlerSource = await readFile(
   new URL("../handlers/messageCreate.mjs", import.meta.url),
@@ -113,22 +113,10 @@ async function handler(f) {
       handleReactionAndShortcutBlock: async () => false,
     },
   };
-  const context = createContext({ console: { log() {}, error() {} } });
-  const module = new SourceTextModule(handlerSource, { context });
-  await module.link((specifier) => {
-    const values = dependencies[specifier];
-    assert.ok(values, `Unexpected import: ${specifier}`);
-    return new SyntheticModule(
-      Object.keys(values),
-      function () {
-        for (const [key, value] of Object.entries(values))
-          this.setExport(key, value);
-      },
-      { context }
-    );
+  const handlerModule = await loadWithMocks(handlerSource, dependencies, {
+    console: { log() {}, error() {} },
   });
-  await module.evaluate();
-  await module.namespace.default(f.message);
+  await handlerModule.default(f.message);
 }
 
 function assertQuiet(f) {

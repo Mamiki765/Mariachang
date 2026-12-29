@@ -5,7 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { setImmediate } from "node:timers/promises";
-import { SourceTextModule, SyntheticModule, createContext } from "node:vm";
+import { loadWithMocks } from "./helpers/load-with-mocks.mjs";
 
 const source = await readFile(
   process.env.IDLE_COMMAND_SOURCE ||
@@ -126,19 +126,10 @@ async function harness({ view = null, ranking = null, unlocked = true } = {}) {
       executeRankingCommand: async (...args) => state.handlers.push({ name: "ranking", args }),
     },
   };
-  const context = createContext({
+  const command = await loadWithMocks(source, dependencies, {
     console: { error: (...args) => state.errors.push(args), warn: () => {} },
   });
-  const command = new SourceTextModule(source, { context });
-  await command.link((specifier) => {
-    const values = dependencies[specifier];
-    assert.ok(values, `Unexpected dependency: ${specifier}`);
-    return new SyntheticModule(Object.keys(values), function () {
-      for (const [key, value] of Object.entries(values)) this.setExport(key, value);
-    }, { context });
-  });
-  await command.evaluate();
-  await command.namespace.execute(interaction);
+  await command.execute(interaction);
   return {
     state, events,
     click: async (customId) => {
