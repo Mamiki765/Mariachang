@@ -911,3 +911,138 @@ test("prestige automatic skill allocation preserves SP priority and the iteratio
     assert.equal(h.state.rollbacks, 0);
   }
 });
+
+async function confirmationHarness(customId, overrides = {}) {
+  const input = fixture({
+    population: config.idle.infinity,
+    infinityPoints: config.idle.eternity.unlockIP,
+    skillLevel1: 1,
+    ...overrides,
+  });
+  const h = await purchaseHarness(input, 0);
+  const events = [];
+  const collector = { stop: () => events.push("stop") };
+  const update = h.model.update;
+  h.model.update = async (...args) => {
+    events.push("write");
+    return update(...args);
+  };
+  h.interaction.editReply = () => events.push("edit original");
+  h.interaction.followUp = async (prompt) => {
+    events.push("prompt");
+    h.state.prompt = plain(prompt);
+    return {
+      awaitMessageComponent: async (options) => {
+        h.state.wait = options;
+        if (!customId) {
+          throw Object.assign(new Error("timeout"), {
+            code: "InteractionCollectorError",
+          });
+        }
+        return {
+          customId,
+          user: h.interaction.user,
+          update: (reply) => {
+            events.push("cancel");
+            h.state.cancel = plain(reply);
+          },
+          deferUpdate: () => events.push("defer"),
+          editReply: () => events.push("edit confirmation"),
+        };
+      },
+    };
+  };
+  return { ...h, events, collector };
+}
+
+test("idle confirmations accept only the owner and cancel without saving", async () => {
+  for (const [handler, yes, no] of [
+    ["handlePrestige", "prestige_confirm_yes", "prestige_confirm_no"],
+    ["handleSkillReset", "skill_reset_confirm_yes", "skill_reset_confirm_no"],
+    ["handleInfinity", "infinity_confirm_yes", "infinity_confirm_no"],
+    ["handleStartChallenge", "confirm_start_IC1", "cancel_challenge"],
+    ["handleAbortChallenge", "confirm_abort_challenge", "cancel_abort"],
+    ["handleEternity", "eternity_confirm_yes", "eternity_confirm_no"],
+    ["handleChronoUpgradeReset", "cp_reset_confirm_yes", "cp_reset_confirm_no"],
+  ]) {
+    const h = await confirmationHarness(no);
+    const refresh = await h.handlers[handler](h.interaction, h.collector, "IC1");
+    assert.equal(refresh, false, handler);
+    assert.deepEqual(
+      h.events,
+      handler === "handleAbortChallenge"
+        ? ["prompt", "cancel"]
+        : ["stop", "prompt", "cancel"],
+      handler
+    );
+    const { prompt, wait, cancel } = h.state;
+    assert.ok(prompt.ephemeral || prompt.flags === discord.MessageFlags.Ephemeral);
+    assert.deepEqual(
+      prompt.components[0].components.map((button) => button.custom_id),
+      [yes, no]
+    );
+    assert.equal(wait.time, 60_000);
+    for (const customId of [yes, no]) {
+      assert.equal(wait.filter({ user: h.interaction.user, customId }), true);
+    }
+    assert.equal(wait.filter({ user: { id: "other" }, customId: yes }), false);
+    assert.deepEqual(cancel.components, []);
+    assert.equal(h.state.saves, 0);
+  }
+});
+
+test("confirmed resets stop the UI while aborting a challenge refreshes it", async () => {
+  const reset = await confirmationHarness("skill_reset_confirm_yes");
+  assert.equal(
+    await reset.handlers.handleSkillReset(reset.interaction, reset.collector),
+    false
+  );
+  assert.deepEqual(reset.events, [
+    "stop",
+    "prompt",
+    "defer",
+    "write",
+    "edit confirmation",
+  ]);
+  assert.equal(reset.model.skillLevel1, 0);
+
+  const abort = await confirmationHarness("confirm_abort_challenge", {
+    challenges: { activeChallenge: "IC1" },
+  });
+  assert.equal(
+    await abort.handlers.handleAbortChallenge(abort.interaction),
+    true
+  );
+  assert.deepEqual(abort.events, [
+    "prompt",
+    "defer",
+    "write",
+    "edit confirmation",
+  ]);
+  assert.equal(abort.model.challenges.activeChallenge, undefined);
+  assert.equal(abort.model.population, config.idle.infinity);
+});
+
+test("a timed-out skill reset leaves the game untouched", async () => {
+  const h = await confirmationHarness(null);
+  assert.equal(
+    await h.handlers.handleSkillReset(h.interaction, h.collector),
+    false
+  );
+  assert.deepEqual(h.events, ["stop", "prompt", "edit original"]);
+  assert.equal(h.model.skillLevel1, 1);
+});
+
+test("both skill reset skip settings bypass confirmation and keep the UI active", async () => {
+  for (const settings of [
+    { skipSkillResetConfirmation: true },
+    { skipConfirmations: ["reset"] },
+  ]) {
+    const h = await purchaseHarness(fixture({ settings, skillLevel1: 1 }), 0);
+    assert.equal(await h.handlers.handleSkillReset(h.interaction), true);
+    assert.equal(h.state.updates.length, 1);
+    assert.equal(h.model.skillLevel1, 0);
+    assert.equal(h.state.replies.length, 1);
+    assert.equal(h.state.replies[0].components, undefined);
+  }
+});
